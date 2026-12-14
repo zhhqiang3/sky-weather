@@ -1,0 +1,148 @@
+name: Release
+
+# 版本发布规则：
+#   1. 仅推送符合 vX.Y.Z 语义化版本的 tag 才触发发布
+#   2. tag 推送后自动构建 Release APK（调试签名，无需仓库内密钥）
+#   3. APK 以「晴空天气-vX.Y.Z.apk」命名上传到对应 GitHub Release
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布的版本号（不含 v 前缀），如 1.0.0'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: 构建并发布 APK
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 解析版本号
+        id: version
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            RAW="${{ inputs.tag }}"
+          else
+            RAW="${GITHUB_REF#refs/tags/v}"
+          fi
+          # 严格校验语义化版本 vX.Y.Z
+          if ! echo "$RAW" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::版本号格式非法: $RAW，期望 vX.Y.Z"
+            exit 1
+          fi
+          MAJOR=$(echo "$RAW" | cut -d. -f1)
+          MINOR=$(echo "$RAW" | cut -d. -f2)
+          PATCH=$(echo "$RAW" | cut -d. -f3)
+          # versionCode = major*10000 + minor*100 + patch，保证单调递增
+          VERSION_CODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
+          echo "version=${RAW}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${RAW}" >> "$GITHUB_OUTPUT"
+          echo "构建版本 v${RAW}（versionCode ${VERSION_CODE}）"
+
+      - name: 准备 JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: 准备 Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-37.1 build-tools;37.0.0 platform-tools'
+
+      - name: 设置 Gradle 缓存
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name != 'workflow_dispatch' }}
+
+      - name: 生成调试签名密钥
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.android"
+          keytool -genkeypair -v \
+            -keystore "$HOME/.android/debug.keystore" \
+            -storepass android -keypass android \
+            -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: 缓存依赖
+        run: ./gradlew --no-daemon dependencies --console=plain || true
+
+      - name: 单元测试
+        run: ./gradlew --no-daemon :app:testDebugUnitTest --console=plain
+
+      - name: 构建 Release APK
+        run: |
+          ./gradlew --no-daemon :app:assembleRelease \
+            -PversionName="${{ steps.version.outputs.version }}" \
+            -PversionCode="${{ steps.version.outputs.version_code }}" \
+            --console=plain
+
+      - name: 收集并重命名 APK
+        id: apk
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          APK=$(find app/build/outputs/apk/release -name '*.apk' ! -name '*unsigned*' | head -1)
+          if [ -z "$APK" ]; then
+            echo "::error::未找到已签名的 Release APK"
+            ls -R app/build/outputs/apk/release || true
+            exit 1
+          fi
+          OUT="dist/晴空天气-v${{ steps.version.outputs.version }}.apk"
+          cp "$APK" "$OUT"
+          echo "path=${OUT}" >> "$GITHUB_OUTPUT"
+          echo "name=晴空天气-v${{ steps.version.outputs.version }}.apk" >> "$GITHUB_OUTPUT"
+          ls -lh dist/
+          echo "校验签名："
+          $ANDROID_HOME/build-tools/37.0.0/apksigner verify --print-certs "$OUT" || true
+
+      - name: 创建 GitHub Release 并上传 APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          BODY=$(cat <<EOF
+          ## 晴空天气 v${VERSION}
+
+          - 天气实况、逐小时预报与 7 日预报
+          - 空气质量（AQI / PM2.5 / PM10）与分时趋势
+          - 全国省市区县城市选择，支持搜索与行政级别筛选
+          - 基于设备定位的自动定位
+
+          **安装方式**：下载附件中的 APK 直接安装（需允许「安装未知来源应用」）。
+          该 APK 使用调试签名，仅供测试分发，不可上架应用市场。
+          EOF
+          )
+          # tag 已存在则复用，否则创建
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${{ steps.apk.outputs.path }}" --clobber
+          else
+            gh release create "$TAG" "${{ steps.apk.outputs.path }}" \
+              --title "晴空天气 v${VERSION}" \
+              --notes "$BODY" \
+              --target "${{ github.sha }}"
+          fi
+          echo "Release 已发布：$TAG"
+          gh release view "$TAG" --json url,tagName,name,assets --jq '{url,tagName,name,assets:[.assets[].name]}'
