@@ -1,6 +1,7 @@
 package com.hq.skyweather.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,10 +22,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +63,7 @@ import com.hq.skyweather.ui.components.SkyCard
 import com.hq.skyweather.ui.components.UvBadge
 import com.hq.skyweather.ui.components.WeatherIcon
 import com.hq.skyweather.ui.components.WindCompass
+import com.hq.skyweather.ui.components.skyBackdropStyleOf
 import com.hq.skyweather.ui.roundedText
 import com.hq.skyweather.ui.temperatureText
 import com.hq.skyweather.ui.timeText
@@ -71,6 +75,7 @@ import com.hq.skyweather.ui.theme.SkyBlue
 import com.hq.skyweather.ui.theme.Track
 import com.hq.skyweather.data.windDirectionLabel
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WeatherScreen(
     state: WeatherUiState,
@@ -81,85 +86,94 @@ fun WeatherScreen(
     val weather = state.weather
     val air = state.air
 
-    Column(
+    PullToRefreshBox(
+        isRefreshing = state.refreshing,
+        onRefresh = viewModel::refresh,
         modifier = modifier
             .fillMaxSize()
             .background(PageBackground)
-            .verticalScroll(rememberScrollState())
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 16.dp),
+            .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        TopBar(
-            cityLine = state.city.displayName,
-            subtitle = when {
-                state.locating -> "正在定位…"
-                state.usingDeviceLocation -> "已按当前位置更新"
-                state.locationDenied -> "未开启定位 · 显示默认城市"
-                else -> "定位不可用 · 显示默认城市"
-            },
-            refreshing = state.refreshing,
-            onLocate = { onOpenSearch() },
-            onRefresh = viewModel::refresh,
-        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+        ) {
+            TopBar(
+                cityLine = state.city.displayName,
+                subtitle = when {
+                    state.locating -> "正在定位…"
+                    state.syncing -> "正在更新最新数据…"
+                    state.usingDeviceLocation -> "已按当前位置更新"
+                    state.isManualCity -> "已选城市"
+                    state.locationDenied -> "未开启定位 · 显示默认城市"
+                    else -> "定位不可用 · 显示默认城市"
+                },
+                refreshing = state.refreshing || state.syncing,
+                onLocate = { onOpenSearch() },
+                onRefresh = viewModel::refresh,
+            )
 
-        Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(10.dp))
 
-        if (weather != null) {
-            HeroCard(weather = weather, isDay = weather.current.isDay)
-            Spacer(Modifier.height(14.dp))
-        } else if (state.loading) {
-            HeroSkeleton()
-            Spacer(Modifier.height(14.dp))
-        }
-
-        if (state.error != null) {
-            ErrorCard(message = state.error, onRetry = viewModel::refresh)
-            Spacer(Modifier.height(14.dp))
-        }
-
-        AirQualityCard(air = air, airLevel = AqiLevel.of(air?.aqi))
-        Spacer(Modifier.height(14.dp))
-
-        if (weather != null && weather.hourly.isNotEmpty()) {
-            SkyCard(Modifier.fillMaxWidth()) {
-                Column {
-                    SectionHeader(
-                        title = "24 小时预报",
-                        trailing = { CaptionText("降水概率") },
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    HourlyStrip(
-                        hours = weather.hourly,
-                        isDay = weather.current.isDay,
-                    )
-                }
+            if (weather != null) {
+                HeroCard(weather = weather, isDay = weather.current.isDay)
+                Spacer(Modifier.height(14.dp))
+            } else if (state.loading) {
+                HeroSkeleton()
+                Spacer(Modifier.height(14.dp))
             }
-            Spacer(Modifier.height(14.dp))
-        }
 
-        if (weather != null) {
-            MetricsCard(weather)
-            Spacer(Modifier.height(14.dp))
-        }
-
-        if (weather != null && weather.daily.isNotEmpty()) {
-            SkyCard(Modifier.fillMaxWidth()) {
-                Column {
-                    SectionHeader(
-                        title = "7 日预报",
-                        trailing = { CaptionText("温度区间") },
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    DailyList(weather.daily)
-                    Spacer(Modifier.height(4.dp))
-                    UvBadge(weather.daily.firstOrNull()?.uvIndex)
-                }
+            if (state.error != null) {
+                ErrorCard(message = state.error, onRetry = viewModel::refresh)
+                Spacer(Modifier.height(14.dp))
             }
-            Spacer(Modifier.height(14.dp))
-        }
 
-        FooterNote(weather = weather, air = air)
-        Spacer(Modifier.height(24.dp))
+            AirQualityCard(air = air, airLevel = AqiLevel.of(air?.aqi))
+            Spacer(Modifier.height(14.dp))
+
+            if (weather != null && weather.hourly.isNotEmpty()) {
+                SkyCard(Modifier.fillMaxWidth()) {
+                    Column {
+                        SectionHeader(
+                            title = "24 小时预报",
+                            trailing = { CaptionText("降水概率") },
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        HourlyStrip(
+                            hours = weather.hourly,
+                            isDay = weather.current.isDay,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+
+            if (weather != null) {
+                MetricsCard(weather)
+                Spacer(Modifier.height(14.dp))
+            }
+
+            if (weather != null && weather.daily.isNotEmpty()) {
+                SkyCard(Modifier.fillMaxWidth()) {
+                    Column {
+                        SectionHeader(
+                            title = "7 日预报",
+                            trailing = { CaptionText("温度区间") },
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        DailyList(weather.daily)
+                        Spacer(Modifier.height(4.dp))
+                        UvBadge(weather.daily.firstOrNull()?.uvIndex)
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+
+            FooterNote(weather = weather, air = air)
+            Spacer(Modifier.height(24.dp))
+        }
     }
 }
 
@@ -234,27 +248,37 @@ private fun LocationPin(color: Color) {
 @Composable
 private fun HeroCard(weather: WeatherData, isDay: Boolean) {
     val current = weather.current
+    val kind = WeatherKind.of(current.weatherCode, isDay)
+    val darkInk = skyBackdropStyleOf(kind).useDarkContent
+    val primaryInk = if (darkInk) Navy else Color.White
+    val secondaryInk = if (darkInk) Navy.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.86f)
+    val subtleInk = if (darkInk) Navy.copy(alpha = 0.62f) else Color.White.copy(alpha = 0.78f)
+    val badgeInk = if (darkInk) Navy.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.92f)
+
     Box(
         Modifier
             .fillMaxWidth()
             .height(268.dp),
     ) {
-        SkyBackdrop(isDay = isDay, modifier = Modifier.fillMaxSize())
+        SkyBackdrop(kind = kind, modifier = Modifier.fillMaxSize())
 
         Column(Modifier.fillMaxSize().padding(22.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                GlassPanel {
+                GlassPanel(darkContent = darkInk) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             Modifier
                                 .size(6.dp)
-                                .background(Color(0xFF9BE7A8), MaterialTheme.shapes.small),
+                                .background(
+                                    if (darkInk) SkyBlue else Color(0xFF9BE7A8),
+                                    MaterialTheme.shapes.small,
+                                ),
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = "更新于 ${current.updatedAt.timeText()}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.92f),
+                            color = badgeInk,
                         )
                     }
                 }
@@ -262,7 +286,7 @@ private fun HeroCard(weather: WeatherData, isDay: Boolean) {
                 Text(
                     text = "晴空天气",
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.75f),
+                    color = subtleInk,
                 )
             }
 
@@ -274,20 +298,20 @@ private fun HeroCard(weather: WeatherData, isDay: Boolean) {
                         Text(
                             text = current.temperature.temperatureText().removeSuffix("°"),
                             style = MaterialTheme.typography.displayLarge,
-                            color = Color.White,
+                            color = primaryInk,
                         )
                         Text(
                             text = "°",
                             fontSize = 44.sp,
                             fontWeight = FontWeight.Thin,
-                            color = Color.White.copy(alpha = 0.9f),
+                            color = primaryInk.copy(alpha = 0.9f),
                             modifier = Modifier.padding(top = 14.dp),
                         )
                     }
                     Text(
                         text = weatherLabel(current.weatherCode),
                         style = MaterialTheme.typography.headlineLarge,
-                        color = Color.White,
+                        color = primaryInk,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -300,16 +324,14 @@ private fun HeroCard(weather: WeatherData, isDay: Boolean) {
                             }
                         },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.85f),
+                        color = secondaryInk,
                     )
                 }
 
                 WeatherIcon(
-                    kind = WeatherKind.of(current.weatherCode, isDay),
-                    modifier = Modifier.size(104.dp),
-                    cloudColor = Color.White.copy(alpha = 0.92f),
-                    sunColor = Color(0xFFFFD75E),
-                    accentColor = Color.White,
+                    kind = kind,
+                    modifier = Modifier.size(112.dp),
+                    onDark = !darkInk,
                 )
             }
         }
@@ -346,7 +368,9 @@ private fun ErrorCard(message: String, onRetry: () -> Unit) {
                 text = "重试",
                 background = ChipBackground,
                 contentColor = SkyBlue,
-                modifier = Modifier.padding(start = 8.dp),
+                modifier = Modifier
+                    .padding(start = 8.dp)
+                    .clickable(onClick = onRetry),
             )
         }
     }
@@ -415,9 +439,9 @@ private fun MaskGlyph(color: Color) {
         val h = size.height
         val path = androidx.compose.ui.graphics.Path().apply {
             moveTo(0f, h * 0.42f)
-            quadraticBezierTo(w * 0.5f, h * 0.22f, w, h * 0.42f)
+            quadraticTo(w * 0.5f, h * 0.22f, w, h * 0.42f)
             lineTo(w * 0.94f, h * 0.78f)
-            quadraticBezierTo(w * 0.5f, h * 1.02f, w * 0.06f, h * 0.78f)
+            quadraticTo(w * 0.5f, h * 1.02f, w * 0.06f, h * 0.78f)
             close()
         }
         drawPath(path, color.copy(alpha = 0.75f))

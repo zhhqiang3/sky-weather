@@ -1,11 +1,19 @@
 package com.hq.skyweather
 
 import com.hq.skyweather.data.AqiLevel
+import com.hq.skyweather.data.CachedCity
+import com.hq.skyweather.data.CachedSession
+import com.hq.skyweather.data.City
 import com.hq.skyweather.data.ForecastResponse
+import com.hq.skyweather.data.Region
+import com.hq.skyweather.data.RegionDirectory
+import com.hq.skyweather.data.RegionLevel
+import com.hq.skyweather.data.SearchHistory
 import com.hq.skyweather.data.WeatherKind
 import com.hq.skyweather.data.dto.toWeatherData
 import com.hq.skyweather.data.weatherLabel
 import com.hq.skyweather.data.windDirectionLabel
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -113,5 +121,59 @@ class WeatherMappingTest {
         assertEquals("西南风", windDirectionLabel(225.0))
         assertEquals("北风", windDirectionLabel(359.0))
         assertEquals("—", windDirectionLabel(null))
+    }
+
+    @Test
+    fun searchHistoryDeduplicatesAndCapsAt16() {
+        var history = emptyList<City>()
+        for (i in 1..20) {
+            history = SearchHistory.record(history, City("城市$i", "省$i", i.toDouble(), i.toDouble()))
+        }
+        assertEquals(SearchHistory.MAX_ITEMS, history.size)
+        assertEquals("城市20", history.first().name)
+        assertEquals("城市5", history.last().name)
+
+        // 再次选中已在历史中的城市，应置顶且总数不变
+        val existing = City("城市10", "省10", 10.0, 10.0)
+        history = SearchHistory.record(history, existing)
+        assertEquals(SearchHistory.MAX_ITEMS, history.size)
+        assertEquals("城市10", history.first().name)
+
+        // 删除单条
+        history = SearchHistory.remove(history, existing)
+        assertEquals(SearchHistory.MAX_ITEMS - 1, history.size)
+        assertEquals("城市20", history.first().name)
+    }
+
+    @Test
+    fun cachedSessionRoundTripsForecast() {
+        val forecast = json.decodeFromString<ForecastResponse>(sample)
+        val session = CachedSession(
+            city = CachedCity("深圳", "南山区", 22.5333, 113.9305),
+            usingDeviceLocation = false,
+            isManualCity = true,
+            forecast = forecast,
+            savedAtMs = 1_700_000_000_000L,
+        )
+        val encoded = json.encodeToString(session)
+        val decoded = json.decodeFromString<CachedSession>(encoded)
+
+        assertEquals("深圳", decoded.city.name)
+        assertEquals(true, decoded.isManualCity)
+        assertEquals(0.6, decoded.forecast!!.toWeatherData().current.temperature!!, 0.001)
+    }
+
+    @Test
+    fun regionDirectorySearchesWithoutProvinceEntries() {
+        val regions = listOf(
+            Region("广东省", 23.1, 113.2, RegionLevel.PROVINCE, province = "广东省"),
+            Region("深圳市", 22.5, 114.0, RegionLevel.CITY, province = "广东省", city = "深圳市"),
+            Region("南山区", 22.53, 113.93, RegionLevel.COUNTY, province = "广东省", city = "深圳市"),
+        )
+        val all = RegionDirectory.search(regions, "")
+        assertEquals(listOf("深圳市", "南山区"), all.map { it.name })
+
+        val matched = RegionDirectory.search(regions, "深圳")
+        assertEquals(listOf("深圳市", "南山区"), matched.map { it.name })
     }
 }

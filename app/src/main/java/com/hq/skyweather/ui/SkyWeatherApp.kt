@@ -67,13 +67,14 @@ fun SkyWeatherApp(viewModel: WeatherViewModel = viewModel()) {
     ) { grants ->
         if (grants.values.any { it }) {
             viewModel.onLocationPermissionGranted(context)
+        } else {
+            viewModel.start(context)
         }
     }
 
     LaunchedEffect(Unit) {
-        if (LocationResolver.hasPermission(context)) {
-            viewModel.start(context)
-        } else if (!permissionRequested) {
+        viewModel.start(context)
+        if (!LocationResolver.hasPermission(context) && !permissionRequested) {
             permissionRequested = true
             permissionLauncher.launch(
                 arrayOf(
@@ -81,8 +82,6 @@ fun SkyWeatherApp(viewModel: WeatherViewModel = viewModel()) {
                     android.Manifest.permission.ACCESS_COARSE_LOCATION,
                 ),
             )
-        } else {
-            viewModel.start(context)
         }
     }
 
@@ -92,6 +91,10 @@ fun SkyWeatherApp(viewModel: WeatherViewModel = viewModel()) {
             viewModel = viewModel,
             onSelectCity = { city ->
                 viewModel.selectCity(city)
+                showSearch = false
+            },
+            onUseCurrentLocation = {
+                viewModel.locateAgain(context)
                 showSearch = false
             },
             onBack = { showSearch = false },
@@ -110,8 +113,7 @@ fun SkyWeatherApp(viewModel: WeatherViewModel = viewModel()) {
                         WeatherIcon(
                             kind = com.hq.skyweather.data.WeatherKind.PARTLY_DAY,
                             modifier = Modifier.size(24.dp),
-                            sunColor = if (selectedTab == 0) SkyBlue else Muted,
-                            cloudColor = if (selectedTab == 0) SkyBlue else Track,
+                            tintOverride = if (selectedTab == 0) SkyBlue else Muted,
                         )
                     },
                     label = { Text("天气") },
@@ -147,7 +149,10 @@ fun SkyWeatherApp(viewModel: WeatherViewModel = viewModel()) {
                     viewModel = viewModel,
                     onOpenSearch = { showSearch = true },
                 )
-                else -> AirQualityScreen(state = state)
+                else -> AirQualityScreen(
+                    state = state,
+                    onRefresh = viewModel::refresh,
+                )
             }
         }
     }

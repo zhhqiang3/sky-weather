@@ -63,12 +63,13 @@ fun HourlyStrip(
     ) {
         itemsIndexed(hours, key = { index, _ -> index }) { index, point ->
             val current = index == 0
+            val hourIsDay = point.time?.hour?.let { it in 6..18 } ?: isDay
             HourlyColumn(
                 label = if (current) "现在" else point.time.hourText() + ":00",
                 temperature = point.temperature,
                 weatherCode = point.weatherCode,
                 probability = point.precipitationProbability,
-                isDay = isDay,
+                isDay = hourIsDay,
                 highlight = current,
             )
         }
@@ -102,8 +103,7 @@ private fun HourlyColumn(
         Spacer(Modifier.height(10.dp))
         WeatherIcon(
             kind = WeatherKind.of(weatherCode, isDay),
-            modifier = Modifier.size(26.dp),
-            cloudColor = if (isDay) CloudBlue else CloudBlue.copy(alpha = 0.8f),
+            modifier = Modifier.size(28.dp),
         )
         Spacer(Modifier.height(10.dp))
         Text(

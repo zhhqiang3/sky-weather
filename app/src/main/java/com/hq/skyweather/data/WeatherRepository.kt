@@ -9,10 +9,20 @@ class WeatherRepository(
     private val geocodingApi: GeocodingApi = ApiFactory.geocodingApi,
 ) {
     suspend fun loadForecast(city: City): WeatherData =
-        forecastApi.forecast(latitude = city.latitude, longitude = city.longitude).toWeatherData()
+        fetchForecast(city).first
 
     suspend fun loadAirQuality(city: City): AirData =
-        airApi.airQuality(latitude = city.latitude, longitude = city.longitude).toAirData()
+        fetchAirQuality(city).first
+
+    suspend fun fetchForecast(city: City): Pair<WeatherData, ForecastResponse> {
+        val raw = forecastApi.forecast(latitude = city.latitude, longitude = city.longitude)
+        return raw.toWeatherData() to raw
+    }
+
+    suspend fun fetchAirQuality(city: City): Pair<AirData, AirQualityResponse> {
+        val raw = airApi.airQuality(latitude = city.latitude, longitude = city.longitude)
+        return raw.toAirData() to raw
+    }
 
     suspend fun searchCities(query: String): List<City> =
         geocodingApi.search(query).results.orEmpty().map { result ->

@@ -21,8 +21,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -60,23 +62,31 @@ import com.hq.skyweather.ui.theme.PageBackground
 import com.hq.skyweather.ui.theme.SkyBlue
 import com.hq.skyweather.ui.theme.Track
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AirQualityScreen(
     state: WeatherUiState,
+    onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val air = state.air
     val level = AqiLevel.of(air?.aqi)
     val hourlyFromNow = remember(air) { air?.hourly.orEmpty().fromNow() }
 
-    Column(
+    PullToRefreshBox(
+        isRefreshing = state.refreshing,
+        onRefresh = onRefresh,
         modifier = modifier
             .fillMaxSize()
             .background(PageBackground)
-            .verticalScroll(rememberScrollState())
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 16.dp),
+            .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+        ) {
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -178,6 +188,7 @@ fun AirQualityScreen(
 
         AqiLegendCard()
         Spacer(Modifier.height(24.dp))
+        }
     }
 }
 

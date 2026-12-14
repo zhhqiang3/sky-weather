@@ -5,16 +5,46 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- 晴日 145° 渐变背景（与视觉规范 #2E86F5 -> #5BA8FF -> #8ED1FC 统一） -->
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:startX="0"
-                android:startY="0"
-                android:endX="108"
+                android:endX="94"
                 android:endY="108"
+                android:startX="14"
+                android:startY="0"
                 android:type="linear">
-                <item android:offset="0" android:color="#FF5FA8F0" />
-                <item android:offset="1" android:color="#FF2F62B0" />
+                <item
+                    android:color="#FF2E86F5"
+                    android:offset="0" />
+                <item
+                    android:color="#FF5BA8FF"
+                    android:offset="0.52" />
+                <item
+                    android:color="#FF8ED1FC"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 柔和暖日光晕 -->
+    <path android:pathData="M42,38 m-44,0 a44,44 0 1,0 88,0 a44,44 0 1,0 -88,0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="42"
+                android:centerY="38"
+                android:gradientRadius="44"
+                android:type="radial">
+                <item
+                    android:color="#4DFFE57F"
+                    android:offset="0" />
+                <item
+                    android:color="#1AFFFFFF"
+                    android:offset="0.55" />
+                <item
+                    android:color="#00FFFFFF"
+                    android:offset="1" />
             </gradient>
         </aapt:attr>
     </path>

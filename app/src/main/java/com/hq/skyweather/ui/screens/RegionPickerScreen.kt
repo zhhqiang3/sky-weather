@@ -1,5 +1,6 @@
 package com.hq.skyweather.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -7,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,7 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -29,6 +31,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,7 +63,7 @@ import androidx.compose.ui.unit.sp
 import com.hq.skyweather.data.City
 import com.hq.skyweather.data.Region
 import com.hq.skyweather.data.RegionDirectory
-import com.hq.skyweather.data.RegionLevel
+import com.hq.skyweather.data.SearchHistory
 import com.hq.skyweather.ui.WeatherUiState
 import com.hq.skyweather.ui.WeatherViewModel
 import com.hq.skyweather.ui.components.CaptionText
@@ -70,19 +74,13 @@ import com.hq.skyweather.ui.theme.Navy
 import com.hq.skyweather.ui.theme.PageBackground
 import com.hq.skyweather.ui.theme.SkyBlue
 
-private val levelFilters = listOf(
-    null to "全部",
-    RegionLevel.CITY to "地级市",
-    RegionLevel.COUNTY to "区 / 县",
-    RegionLevel.TOWN to "街道 / 镇",
-    RegionLevel.PROVINCE to "省级",
-)
-
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RegionPickerScreen(
     state: WeatherUiState,
     viewModel: WeatherViewModel,
     onSelectCity: (City) -> Unit,
+    onUseCurrentLocation: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -92,13 +90,10 @@ fun RegionPickerScreen(
 
     LaunchedEffect(Unit) { viewModel.ensureRegions(context) }
 
-    val results = remember(allRegions, state.regionQuery, state.regionLevel, state.regionProvince) {
-        RegionDirectory.search(allRegions, state.regionQuery, state.regionLevel, state.regionProvince)
+    val results = remember(allRegions, state.regionQuery) {
+        RegionDirectory.search(allRegions, state.regionQuery)
     }
-    val hot = remember(allRegions) { RegionDirectory.hotCities(allRegions) }
-    val provinces = remember(allRegions) { RegionDirectory.provinces(allRegions) }
-    val showHot = state.regionQuery.isBlank() && state.regionLevel == null &&
-        state.regionProvince == null && hot.isNotEmpty()
+    val showHistory = state.regionQuery.isBlank() && state.searchHistory.isNotEmpty()
 
     Column(
         modifier = modifier
@@ -123,8 +118,15 @@ fun RegionPickerScreen(
                 color = Navy,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onBack) {
-                Text("取消", style = MaterialTheme.typography.labelLarge, color = SkyBlue)
+            TextButton(onClick = onUseCurrentLocation) {
+                Icon(
+                    Icons.Filled.LocationOn,
+                    contentDescription = null,
+                    tint = SkyBlue,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text("当前定位", style = MaterialTheme.typography.labelLarge, color = SkyBlue)
             }
         }
 
@@ -158,78 +160,53 @@ fun RegionPickerScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        // 行政级别筛选
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(end = 4.dp),
+        if (showHistory) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                color = Color.White,
+                border = BorderStroke(1.dp, Divider),
             ) {
-                items(levelFilters.size) { index ->
-                    val (level, label) = levelFilters[index]
-                    PickerChip(
-                        label = label,
-                        selected = state.regionLevel == level,
-                        onClick = { viewModel.onRegionLevelChanged(level) },
-                    )
-                }
-            }
-            Spacer(Modifier.width(6.dp))
-            Text("${results.size} 个", style = MaterialTheme.typography.labelSmall, color = Muted, maxLines = 1)
-        }
-
-        Spacer(Modifier.height(8.dp))
-
-        // 省份筛选
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(end = 4.dp),
-        ) {
-            item {
-                PickerChip(
-                    label = "全省份",
-                    selected = state.regionProvince == null,
-                    onClick = { viewModel.onRegionProvinceChanged(null) },
-                    compact = true,
-                )
-            }
-            items(provinces) { province ->
-                PickerChip(
-                    label = province.removeSuffix("省").removeSuffix("市")
-                        .removeSuffix("自治区")
-                        .removeSuffix("特别行政区"),
-                    selected = state.regionProvince == province,
-                    onClick = {
-                        viewModel.onRegionProvinceChanged(if (state.regionProvince == province) null else province)
-                    },
-                    compact = true,
-                )
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        if (showHot) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("热门", style = MaterialTheme.typography.labelMedium, color = Muted)
-                Spacer(Modifier.width(8.dp))
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(end = 4.dp),
-                ) {
-                    items(hot, key = { "${it.name}-${it.latitude}" }) { region ->
-                        PickerChip(
-                            label = region.name.removeSuffix("市").removeSuffix("特别行政区"),
-                            selected = false,
-                            compact = true,
-                            onClick = { onSelectCity(region.toCity()) },
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "搜索历史",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Navy,
                         )
+                        Spacer(Modifier.width(6.dp))
+                        CaptionText("${state.searchHistory.size}/${SearchHistory.MAX_ITEMS}")
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            text = "清空",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Muted,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = viewModel::clearSearchHistory)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        state.searchHistory.forEach { city ->
+                            HistoryChip(
+                                city = city,
+                                onClick = { onSelectCity(city) },
+                                onRemove = { viewModel.removeSearchHistory(city) },
+                            )
+                        }
                     }
                 }
             }
+            Spacer(Modifier.height(12.dp))
         }
-
-        Spacer(Modifier.height(12.dp))
 
         if (!state.regionsLoaded) {
             Box(
@@ -239,7 +216,6 @@ fun RegionPickerScreen(
                 contentAlignment = Alignment.Center,
             ) { CaptionText("正在载入地区数据…") }
         } else {
-            // 卡片填满剩余高度，内部用 LazyColumn 懒加载，避免一次渲染 3400+ 行
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -258,14 +234,17 @@ fun RegionPickerScreen(
                     ) {
                         Text("没有匹配的地区", style = MaterialTheme.typography.titleMedium, color = Navy)
                         Spacer(Modifier.height(4.dp))
-                        CaptionText("换个关键词，或调整上方的筛选条件")
+                        CaptionText("换个城市或区县关键词试试")
                     }
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(vertical = 2.dp),
                     ) {
-                        items(results, key = { "${it.province}-${it.city}-${it.name}-${it.latitude}-${it.longitude}" }) { region ->
+                        items(
+                            items = results,
+                            key = { "${it.province}-${it.city}-${it.name}-${it.latitude}-${it.longitude}" },
+                        ) { region ->
                             RegionRow(
                                 region = region,
                                 query = state.regionQuery,
@@ -290,41 +269,48 @@ fun RegionPickerScreen(
                 .padding(vertical = 10.dp),
             contentAlignment = Alignment.Center,
         ) {
-            CaptionText(
-                buildString {
-                    when {
-                        state.regionProvince != null -> append("${state.regionProvince} · ${results.size} 个地区")
-                        else -> append("点击地区即可切换天气 · 共 ${results.size} 个地区")
-                    }
-                },
-            )
+            CaptionText("点击地区即可切换天气 · 共 ${results.size} 个地区")
         }
     }
 }
 
 @Composable
-private fun PickerChip(
-    label: String,
-    selected: Boolean,
+private fun HistoryChip(
+    city: City,
     onClick: () -> Unit,
-    compact: Boolean = false,
+    onRemove: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(100.dp),
-        color = if (selected) ChipBackground else Color.White,
-        border = if (selected) null else androidx.compose.foundation.BorderStroke(1.dp, Divider),
+        color = ChipBackground,
         modifier = Modifier.clickable(onClick = onClick),
     ) {
-        Text(
-            text = label,
-            style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
-            color = if (selected) SkyBlue else Navy.copy(alpha = 0.75f),
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            modifier = Modifier.padding(
-                horizontal = if (compact) 11.dp else 14.dp,
-                vertical = if (compact) 5.dp else 7.dp,
-            ),
-        )
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = city.name,
+                style = MaterialTheme.typography.labelMedium,
+                color = Navy,
+                fontWeight = FontWeight.Medium,
+            )
+            Spacer(Modifier.width(4.dp))
+            Box(
+                modifier = Modifier
+                    .size(18.dp)
+                    .clip(RoundedCornerShape(50))
+                    .clickable(onClick = onRemove),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "移除 ${city.name}",
+                    tint = Muted,
+                    modifier = Modifier.size(12.dp),
+                )
+            }
+        }
     }
 }
 
