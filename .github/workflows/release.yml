@@ -33,6 +33,9 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v4
 
+      - name: 赋予 gradlew 可执行权限
+        run: chmod +x gradlew
+
       - name: 解析版本号
         id: version
         run: |
