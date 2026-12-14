@@ -111,10 +111,12 @@ jobs:
             ls -R app/build/outputs/apk/release || true
             exit 1
           fi
-          OUT="dist/晴空天气-v${{ steps.version.outputs.version }}.apk"
+          # 文件名保持纯 ASCII：中文名经 GITHUB_OUTPUT 传递时会被吞成空串，
+          # 导致 Release 附件名变成 "-v1.0.0.apk"
+          OUT="dist/SkyWeather-v${{ steps.version.outputs.version }}.apk"
           cp "$APK" "$OUT"
           echo "path=${OUT}" >> "$GITHUB_OUTPUT"
-          echo "name=晴空天气-v${{ steps.version.outputs.version }}.apk" >> "$GITHUB_OUTPUT"
+          echo "name=$(basename "$OUT")" >> "$GITHUB_OUTPUT"
           ls -lh dist/
           echo "校验签名："
           $ANDROID_HOME/build-tools/37.0.0/apksigner verify --print-certs "$OUT" || true
@@ -126,7 +128,8 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          BODY=$(cat <<EOF
+          # 正文走临时文件而非环境变量，避免中文在变量传递中被截断
+          cat > "$RUNNER_TEMP/release-notes.md" <<EOF
           ## 晴空天气 v${VERSION}
 
           - 天气实况、逐小时预报与 7 日预报
@@ -137,14 +140,13 @@ jobs:
           **安装方式**：下载附件中的 APK 直接安装（需允许「安装未知来源应用」）。
           该 APK 使用调试签名，仅供测试分发，不可上架应用市场。
           EOF
-          )
           # tag 已存在则复用，否则创建
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${{ steps.apk.outputs.path }}" --clobber
           else
             gh release create "$TAG" "${{ steps.apk.outputs.path }}" \
               --title "晴空天气 v${VERSION}" \
-              --notes "$BODY" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
               --target "${{ github.sha }}"
           fi
           echo "Release 已发布：$TAG"
