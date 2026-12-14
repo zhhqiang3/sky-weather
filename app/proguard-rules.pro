@@ -17,11 +17,30 @@
     *** Companion;
 }
 
+# ViewModel 由 ViewModelProvider 反射实例化，构造签名不能被擦除
+-keep class com.hq.skyweather.ui.WeatherViewModel { *; }
+-keepclassmembers class com.hq.skyweather.ui.WeatherViewModel {
+    <init>(...);
+}
+
 # Retrofit
+# Retrofit 通过反射调用接口方法，接口与其方法必须完整保留，否则运行时
+# 会出现 ClassCastException / NoSuchMethodException（混淆后接口方法被整体抹掉）。
 -keepattributes Signature, Exceptions, RuntimeVisibleAnnotations, AnnotationDefault
 -keep,allowobfuscation,allowshrinking interface retrofit2.Call
 -keep,allowobfuscation,allowshrinking class retrofit2.Response
 -keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
+
+# 保留本项目的 Retrofit 接口及其方法（注解必须一并保留，Retrofit 靠它解析路径）
+-keep,allowobfuscation interface com.hq.skyweather.data.ForecastApi
+-keep,allowobfuscation interface com.hq.skyweather.data.AirQualityApi
+-keep,allowobfuscation interface com.hq.skyweather.data.GeocodingApi
+-keepclassmembers,allowobfuscation interface com.hq.skyweather.data.** {
+    @retrofit2.http.* <methods>;
+}
+# Retrofit 依据泛型返回类型解析序列化器，需保留接口方法的泛型签名
+-keep,allowobfuscation,allowshrinking class com.hq.skyweather.data.**Response
+-keepattributes RuntimeVisibleParameterAnnotations,AnnotationDefault
 
 # OkHttp
 -dontwarn okhttp3.**
