@@ -1,5 +1,6 @@
 package com.hq.skyweather.ui.screens
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +18,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
@@ -29,24 +32,28 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hq.skyweather.data.AirData
 import com.hq.skyweather.data.AqiLevel
+import com.hq.skyweather.data.CityClock
+import com.hq.skyweather.data.ThemeMode
 import com.hq.skyweather.data.WeatherData
 import com.hq.skyweather.data.WeatherKind
 import com.hq.skyweather.data.weatherLabel
+import com.hq.skyweather.data.windDirectionLabel
+import com.hq.skyweather.ui.CityPage
 import com.hq.skyweather.ui.WeatherUiState
 import com.hq.skyweather.ui.WeatherViewModel
-import com.hq.skyweather.ui.aqiText
+import com.hq.skyweather.ui.ageText
 import com.hq.skyweather.ui.components.AqiBadge
 import com.hq.skyweather.ui.components.AqiScale
 import com.hq.skyweather.ui.components.AqiValueBlock
@@ -56,7 +63,6 @@ import com.hq.skyweather.ui.components.GlassPanel
 import com.hq.skyweather.ui.components.HourlyStrip
 import com.hq.skyweather.ui.components.InfoChip
 import com.hq.skyweather.ui.components.MetricTile
-import com.hq.skyweather.ui.components.PrecipitationBar
 import com.hq.skyweather.ui.components.SectionHeader
 import com.hq.skyweather.ui.components.SkyBackdrop
 import com.hq.skyweather.ui.components.SkyCard
@@ -67,27 +73,35 @@ import com.hq.skyweather.ui.components.skyBackdropStyleOf
 import com.hq.skyweather.ui.roundedText
 import com.hq.skyweather.ui.temperatureText
 import com.hq.skyweather.ui.timeText
+import com.hq.skyweather.ui.theme.CardWhite
 import com.hq.skyweather.ui.theme.ChipBackground
+import com.hq.skyweather.ui.theme.Divider
+import com.hq.skyweather.ui.theme.LocalSkyPalette
 import com.hq.skyweather.ui.theme.Muted
 import com.hq.skyweather.ui.theme.Navy
 import com.hq.skyweather.ui.theme.PageBackground
 import com.hq.skyweather.ui.theme.SkyBlue
+import com.hq.skyweather.ui.theme.SkyBlueSoft
 import com.hq.skyweather.ui.theme.Track
-import com.hq.skyweather.data.windDirectionLabel
+import com.hq.skyweather.ui.theme.tint
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WeatherScreen(
     state: WeatherUiState,
+    page: CityPage,
+    pageIndex: Int,
     viewModel: WeatherViewModel,
+    darkTheme: Boolean,
     onOpenSearch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val weather = state.weather
-    val air = state.air
+    val weather = page.weather
+    val air = page.air
+    val isActive = pageIndex == state.activeIndex
 
     PullToRefreshBox(
-        isRefreshing = state.refreshing,
+        isRefreshing = state.refreshing && isActive,
         onRefresh = viewModel::refresh,
         modifier = modifier
             .fillMaxSize()
@@ -101,39 +115,51 @@ fun WeatherScreen(
                 .padding(horizontal = 16.dp),
         ) {
             TopBar(
-                cityLine = state.city.displayName,
-                subtitle = when {
-                    state.locating -> "正在定位…"
-                    state.syncing -> "正在更新最新数据…"
-                    state.usingDeviceLocation -> "已按当前位置更新"
-                    state.isManualCity -> "已选城市"
-                    state.locationDenied -> "未开启定位 · 显示默认城市"
-                    else -> "定位不可用 · 显示默认城市"
-                },
-                refreshing = state.refreshing || state.syncing,
-                onLocate = { onOpenSearch() },
+                cityLine = page.city.displayName,
+                subtitle = pageSubtitle(page, state, isActive),
+                locating = state.locating && isActive,
+                refreshing = (page.syncing || (state.refreshing && isActive)),
+                themeMode = state.themeMode,
+                darkTheme = darkTheme,
+                onSearch = onOpenSearch,
+                onToggleTheme = viewModel::cycleThemeMode,
                 onRefresh = viewModel::refresh,
             )
+
+            if (state.pages.size > 1) {
+                Spacer(Modifier.height(8.dp))
+                PageDots(count = state.pages.size, active = state.activeIndex)
+            }
 
             Spacer(Modifier.height(10.dp))
 
             if (weather != null) {
-                HeroCard(weather = weather, isDay = weather.current.isDay)
+                HeroCard(weather = weather, isDay = weather.current.isDay, fromCache = page.fromCache, updatedAtMs = page.updatedAtMs)
                 Spacer(Modifier.height(14.dp))
-            } else if (state.loading) {
+            } else if (page.loading) {
                 HeroSkeleton()
                 Spacer(Modifier.height(14.dp))
             }
 
-            if (state.error != null) {
-                ErrorCard(message = state.error, onRetry = viewModel::refresh)
+            if (page.weatherError != null) {
+                ErrorCard(
+                    title = "天气数据加载失败",
+                    message = page.weatherError,
+                    onRetry = viewModel::refresh,
+                )
                 Spacer(Modifier.height(14.dp))
             }
 
-            AirQualityCard(air = air, airLevel = AqiLevel.of(air?.aqi))
+            AirQualityCard(
+                air = air,
+                airLevel = AqiLevel.of(air?.aqi),
+                error = page.airError,
+                onRetry = viewModel::refresh,
+            )
             Spacer(Modifier.height(14.dp))
 
             if (weather != null && weather.hourly.isNotEmpty()) {
+                val today = weather.daily.firstOrNull()
                 SkyCard(Modifier.fillMaxWidth()) {
                     Column {
                         SectionHeader(
@@ -144,6 +170,8 @@ fun WeatherScreen(
                         HourlyStrip(
                             hours = weather.hourly,
                             isDay = weather.current.isDay,
+                            sunrise = today?.sunrise,
+                            sunset = today?.sunset,
                         )
                     }
                 }
@@ -163,7 +191,10 @@ fun WeatherScreen(
                             trailing = { CaptionText("温度区间") },
                         )
                         Spacer(Modifier.height(8.dp))
-                        DailyList(weather.daily)
+                        DailyList(
+                            days = weather.daily,
+                            today = CityClock.today(weather.utcOffsetSeconds),
+                        )
                         Spacer(Modifier.height(4.dp))
                         UvBadge(weather.daily.firstOrNull()?.uvIndex)
                     }
@@ -177,12 +208,53 @@ fun WeatherScreen(
     }
 }
 
+/** 顶栏副标题：优先表达「数据从哪来、什么时候的」 */
+private fun pageSubtitle(page: CityPage, state: WeatherUiState, isActive: Boolean): String {
+    if (isActive && state.locating) return "正在定位…"
+    if (page.syncing) return "正在更新最新数据…"
+    if (page.fromCache && page.weather != null) {
+        return if (page.updatedAtMs > 0L) "离线缓存 · ${ageText(page.updatedAtMs)}更新" else "离线缓存数据"
+    }
+    return when {
+        page.usingDeviceLocation -> "已按当前位置更新"
+        page.isManualCity -> "已选城市"
+        state.locationDenied -> "未开启定位 · 显示默认城市"
+        else -> "定位不可用 · 显示默认城市"
+    }
+}
+
+@Composable
+private fun PageDots(count: Int, active: Int) {
+    // 未选中点要「安静但看得见」：深色底用弱文字色提亮，浅色底也不能用近乎背景的 Track
+    val idleDot = Muted.copy(alpha = if (LocalSkyPalette.current.isDark) 0.45f else 0.40f)
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(count) { index ->
+            val selected = index == active
+            Box(
+                Modifier
+                    .padding(horizontal = 3.dp)
+                    .size(width = if (selected) 18.dp else 6.dp, height = 6.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) SkyBlue else idleDot),
+            )
+        }
+    }
+}
+
 @Composable
 private fun TopBar(
     cityLine: String,
     subtitle: String,
+    locating: Boolean,
     refreshing: Boolean,
-    onLocate: () -> Unit,
+    themeMode: ThemeMode,
+    darkTheme: Boolean,
+    onSearch: () -> Unit,
+    onToggleTheme: () -> Unit,
     onRefresh: () -> Unit,
 ) {
     Row(
@@ -194,13 +266,13 @@ private fun TopBar(
         Box(
             Modifier
                 .size(34.dp)
-                .background(Color(0xFFE7F0FD), MaterialTheme.shapes.medium),
+                .background(SkyBlueSoft, MaterialTheme.shapes.medium),
             contentAlignment = Alignment.Center,
         ) {
             LocationPin(color = SkyBlue)
         }
         Spacer(Modifier.width(10.dp))
-        Column {
+        Column(Modifier.weight(1f)) {
             Text(
                 text = cityLine,
                 style = MaterialTheme.typography.headlineMedium,
@@ -209,12 +281,14 @@ private fun TopBar(
             )
             Text(text = subtitle, style = MaterialTheme.typography.labelMedium, color = Muted)
         }
-        Spacer(Modifier.weight(1f))
-        IconButton(onClick = onLocate) {
+        IconButton(onClick = onSearch) {
             Icon(Icons.Filled.Search, contentDescription = "搜索城市", tint = Navy.copy(alpha = 0.8f))
         }
+        IconButton(onClick = onToggleTheme) {
+            ThemeGlyph(mode = themeMode, darkTheme = darkTheme, tint = Navy.copy(alpha = 0.8f))
+        }
         IconButton(onClick = onRefresh) {
-            if (refreshing) {
+            if (locating || refreshing) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(20.dp),
                     strokeWidth = 2.dp,
@@ -227,9 +301,71 @@ private fun TopBar(
     }
 }
 
+/**
+ * 主题按钮三态：
+ * - 跟随系统：圆环 + 左半实心，表示「明暗各一半」；
+ * - 浅色：太阳；
+ * - 深色：月亮。
+ */
+@Composable
+private fun ThemeGlyph(mode: ThemeMode, darkTheme: Boolean, tint: Color) {
+    val resolved: ThemeMode = if (mode == ThemeMode.SYSTEM) {
+        if (darkTheme) ThemeMode.DARK else ThemeMode.LIGHT
+    } else {
+        mode
+    }
+    // 绘制 lambda 不在 Composable 上下文，颜色先取出来
+    val pageBg = PageBackground
+    Canvas(Modifier.size(20.dp)) {
+        val r = size.minDimension * 0.30f
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val strokeWidth = size.minDimension * 0.075f
+
+        when (mode) {
+            ThemeMode.SYSTEM -> {
+                drawCircle(tint.copy(alpha = 0.30f), radius = r, center = center)
+                drawArc(
+                    color = tint,
+                    startAngle = 90f,
+                    sweepAngle = 180f,
+                    useCenter = true,
+                    topLeft = Offset(center.x - r, center.y - r),
+                    size = androidx.compose.ui.geometry.Size(r * 2f, r * 2f),
+                )
+                drawCircle(tint, radius = r, center = center, style = Stroke(width = strokeWidth))
+            }
+            ThemeMode.DARK, ThemeMode.LIGHT -> {
+                if (resolved == ThemeMode.DARK) {
+                    drawCircle(tint, radius = r * 1.05f, center = center)
+                    drawCircle(
+                        pageBg,
+                        radius = r * 0.9f,
+                        center = Offset(center.x + r * 0.62f, center.y - r * 0.45f),
+                    )
+                } else {
+                    drawCircle(tint, radius = r * 0.72f, center = center)
+                    repeat(8) { index ->
+                        val angle = Math.toRadians(index * 45.0)
+                        val start = Offset(
+                            center.x + (r * 1.15f * kotlin.math.cos(angle)).toFloat(),
+                            center.y + (r * 1.15f * kotlin.math.sin(angle)).toFloat(),
+                        )
+                        val end = Offset(
+                            center.x + (r * 1.62f * kotlin.math.cos(angle)).toFloat(),
+                            center.y + (r * 1.62f * kotlin.math.sin(angle)).toFloat(),
+                        )
+                        drawLine(tint, start, end, strokeWidth = strokeWidth)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun LocationPin(color: Color) {
-    androidx.compose.foundation.Canvas(Modifier.size(18.dp)) {
+    val holeColor = CardWhite
+    Canvas(Modifier.size(18.dp)) {
         val path = androidx.compose.ui.graphics.Path().apply {
             val w = size.width
             val h = size.height
@@ -241,24 +377,25 @@ private fun LocationPin(color: Color) {
             close()
         }
         drawPath(path, color)
-        drawCircle(Color.White, radius = size.width * 0.14f, center = androidx.compose.ui.geometry.Offset(size.width * 0.5f, size.height * 0.32f))
+        drawCircle(holeColor, radius = size.width * 0.14f, center = Offset(size.width * 0.5f, size.height * 0.32f))
     }
 }
 
 @Composable
-private fun HeroCard(weather: WeatherData, isDay: Boolean) {
+private fun HeroCard(weather: WeatherData, isDay: Boolean, fromCache: Boolean, updatedAtMs: Long) {
     val current = weather.current
     val kind = WeatherKind.of(current.weatherCode, isDay)
     val darkInk = skyBackdropStyleOf(kind).useDarkContent
     val primaryInk = if (darkInk) Navy else Color.White
-    val secondaryInk = if (darkInk) Navy.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.86f)
+    val secondaryInk = if (darkInk) Navy.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.94f)
     val subtleInk = if (darkInk) Navy.copy(alpha = 0.62f) else Color.White.copy(alpha = 0.78f)
     val badgeInk = if (darkInk) Navy.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.92f)
 
     Box(
         Modifier
             .fillMaxWidth()
-            .height(268.dp),
+            .height(268.dp)
+            .clip(RoundedCornerShape(28.dp)),
     ) {
         SkyBackdrop(kind = kind, modifier = Modifier.fillMaxSize())
 
@@ -276,7 +413,10 @@ private fun HeroCard(weather: WeatherData, isDay: Boolean) {
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "更新于 ${current.updatedAt.timeText()}",
+                            text = buildString {
+                                append("更新于 ${current.updatedAt.timeText()}")
+                                if (fromCache && updatedAtMs > 0L) append(" · 缓存")
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = badgeInk,
                         )
@@ -356,11 +496,11 @@ private fun HeroSkeleton() {
 }
 
 @Composable
-private fun ErrorCard(message: String, onRetry: () -> Unit) {
+private fun ErrorCard(title: String, message: String, onRetry: () -> Unit) {
     SkyCard(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("加载失败", style = MaterialTheme.typography.titleLarge, color = Navy)
+                Text(title, style = MaterialTheme.typography.titleLarge, color = Navy)
                 Spacer(Modifier.height(4.dp))
                 CaptionText(message)
             }
@@ -377,7 +517,12 @@ private fun ErrorCard(message: String, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun AirQualityCard(air: AirData?, airLevel: AqiLevel) {
+private fun AirQualityCard(
+    air: AirData?,
+    airLevel: AqiLevel,
+    error: String?,
+    onRetry: () -> Unit,
+) {
     SkyCard(Modifier.fillMaxWidth()) {
         Column {
             SectionHeader(
@@ -385,37 +530,58 @@ private fun AirQualityCard(air: AirData?, airLevel: AqiLevel) {
                 trailing = { if (air?.aqi != null) AqiBadge(aqi = air.aqi) },
             )
             Spacer(Modifier.height(10.dp))
-            if (air?.aqi == null) {
-                SkeletonBlock(height = 46.dp)
-                Spacer(Modifier.height(14.dp))
-                SkeletonBlock(height = 12.dp)
-                Spacer(Modifier.height(16.dp))
-            } else {
-                AqiValueBlock(aqi = air.aqi)
-                Spacer(Modifier.height(14.dp))
-                AqiScale(aqi = air.aqi)
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    InfoChip(text = "PM2.5 ${air.pm25.roundedText()}")
-                    InfoChip(text = "PM10 ${air.pm10.roundedText()}")
-                    InfoChip(text = "O₃ ${air.ozone.roundedText()}")
-                }
-                Spacer(Modifier.height(14.dp))
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(Track),
-                )
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    MaskGlyph(color = airLevel.color)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = airLevel.advice,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Navy.copy(alpha = 0.78f),
+            when {
+                air?.aqi != null -> {
+                    AqiValueBlock(aqi = air.aqi)
+                    Spacer(Modifier.height(14.dp))
+                    AqiScale(aqi = air.aqi)
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        InfoChip(text = "PM2.5 ${air.pm25.roundedText()}")
+                        InfoChip(text = "PM10 ${air.pm10.roundedText()}")
+                        InfoChip(text = "O₃ ${air.ozone.roundedText()}")
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(Divider),
                     )
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        MaskGlyph(color = airLevel.tint())
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = airLevel.advice,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Navy.copy(alpha = 0.78f),
+                        )
+                    }
+                }
+                error != null -> {
+                    // 天气拿到了、空气没拿到：这里只报空气质量，不把整页说成「加载失败」
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            CaptionText("空气质量数据暂不可用")
+                            Spacer(Modifier.height(2.dp))
+                            CaptionText(error)
+                        }
+                        InfoChip(
+                            text = "重试",
+                            background = ChipBackground,
+                            contentColor = SkyBlue,
+                            modifier = Modifier
+                                .padding(start = 8.dp)
+                                .clickable(onClick = onRetry),
+                        )
+                    }
+                }
+                else -> {
+                    SkeletonBlock(height = 46.dp)
+                    Spacer(Modifier.height(14.dp))
+                    SkeletonBlock(height = 12.dp)
+                    Spacer(Modifier.height(16.dp))
                 }
             }
         }
@@ -434,7 +600,7 @@ private fun SkeletonBlock(height: androidx.compose.ui.unit.Dp) {
 
 @Composable
 private fun MaskGlyph(color: Color) {
-    androidx.compose.foundation.Canvas(Modifier.size(18.dp)) {
+    Canvas(Modifier.size(18.dp)) {
         val w = size.width
         val h = size.height
         val path = androidx.compose.ui.graphics.Path().apply {
@@ -446,8 +612,8 @@ private fun MaskGlyph(color: Color) {
         }
         drawPath(path, color.copy(alpha = 0.75f))
         val lineColor = Color.White
-        drawLine(lineColor, androidx.compose.ui.geometry.Offset(w * 0.18f, h * 0.46f), androidx.compose.ui.geometry.Offset(w * 0.82f, h * 0.46f), strokeWidth = w * 0.07f)
-        drawLine(lineColor, androidx.compose.ui.geometry.Offset(w * 0.24f, h * 0.65f), androidx.compose.ui.geometry.Offset(w * 0.76f, h * 0.65f), strokeWidth = w * 0.05f)
+        drawLine(lineColor, Offset(w * 0.18f, h * 0.46f), Offset(w * 0.82f, h * 0.46f), strokeWidth = w * 0.07f)
+        drawLine(lineColor, Offset(w * 0.24f, h * 0.65f), Offset(w * 0.76f, h * 0.65f), strokeWidth = w * 0.05f)
     }
 }
 
@@ -495,7 +661,7 @@ private fun MetricsCard(weather: WeatherData) {
                         color = Navy,
                     )
                     CaptionText(
-                        "日出 ${today?.sunrise?.takeLast(5) ?: "—"} · 日落 ${today?.sunset?.takeLast(5) ?: "—"}",
+                        "日出 ${today?.sunrise?.timeText() ?: "—"} · 日落 ${today?.sunset?.timeText() ?: "—"}",
                     )
                 }
                 Spacer(Modifier.width(4.dp))

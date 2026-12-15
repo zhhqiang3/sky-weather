@@ -1,19 +1,20 @@
 package com.hq.skyweather.ui
 
 import android.content.Context
+import android.location.Location
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.hq.skyweather.data.AirData
 import com.hq.skyweather.data.AirQualityResponse
 import com.hq.skyweather.data.CachedCity
+import com.hq.skyweather.data.CachedPage
 import com.hq.skyweather.data.CachedSession
 import com.hq.skyweather.data.City
 import com.hq.skyweather.data.ForecastResponse
 import com.hq.skyweather.data.Region
 import com.hq.skyweather.data.RegionDirectory
 import com.hq.skyweather.data.SearchHistory
+import com.hq.skyweather.data.ThemeMode
 import com.hq.skyweather.data.WeatherCache
-import com.hq.skyweather.data.WeatherData
 import com.hq.skyweather.data.WeatherRepository
 import com.hq.skyweather.data.dto.toAirData
 import com.hq.skyweather.data.dto.toWeatherData
@@ -22,6 +23,7 @@ import com.hq.skyweather.location.RegionNames
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,6 +33,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
 
+/**
+ * 多城市天气状态机。
+ *
+ * 每个城市（[CityPage]）独立持有数据与加载状态，横向滑动即切换城市；
+ * 请求按城市串行化：同一城市的新请求会取消上一次，避免旧结果覆盖新结果。
+ */
 class WeatherViewModel(
     private val repository: WeatherRepository = WeatherRepository(),
 ) : ViewModel() {
@@ -39,19 +47,27 @@ class WeatherViewModel(
     val state: StateFlow<WeatherUiState> = _state.asStateFlow()
 
     private var cache: WeatherCache? = null
-    private var lastForecastRaw: ForecastResponse? = null
-    private var lastAirRaw: AirQualityResponse? = null
-    private var loadJob: Job? = null
+
+    /** 城市 → 进行中的请求任务，按城市取消，互不干扰 */
+    private val loadJobs = mutableMapOf<String, Job>()
+
+    /** 城市 → 原始接口响应，用于写入缓存时免去反向映射 */
+    private val rawForecast = mutableMapOf<String, ForecastResponse>()
+    private val rawAir = mutableMapOf<String, AirQualityResponse>()
+
     private var started = false
 
     private fun ensureCache(context: Context): WeatherCache =
         cache ?: WeatherCache(context.applicationContext).also { cache = it }
 
+    private fun cityKey(city: City): String =
+        "${city.name}|${city.region.orEmpty()}|${"%.3f".format(city.latitude)}|${"%.3f".format(city.longitude)}"
+
     /**
      * App 启动入口：
-     * 1. 立即恢复上次打开的城市、天气缓存与搜索历史；
-     * 2. 若上次是手动选择的城市，保留该城市并后台刷新最新数据；
-     * 3. 否则尝试定位当前位置，再拉取最新天气与空气质量。
+     * 1. 立即恢复所有城市的缓存、当前页与搜索历史；
+     * 2. 当前页是手动选城的，直接后台刷新该城市；
+     * 3. 否则先尝试定位，再更新定位城市。
      */
     fun start(context: Context) {
         if (started) return
@@ -59,91 +75,142 @@ class WeatherViewModel(
         val appContext = context.applicationContext
         val weatherCache = ensureCache(appContext)
         restoreFromCache(weatherCache)
+        _state.update { it.copy(themeMode = weatherCache.loadThemeMode()) }
 
-        val current = _state.value
-        val hasCachedData = current.weather != null
-
-        loadJob = viewModelScope.launch {
-            if (current.isManualCity) {
-                load(showLoading = !hasCachedData, userPull = false)
-                return@launch
-            }
-            locateAndLoad(appContext, showLoading = !hasCachedData)
+        val active = _state.value.active
+        if (active.isManualCity) {
+            load(active.city, showLoading = active.weather == null)
+            return
         }
+        viewModelScope.launch { locateAndLoad(appContext, showLoading = active.weather == null) }
     }
 
     private fun restoreFromCache(weatherCache: WeatherCache) {
         val history = weatherCache.loadSearchHistory()
         val session = weatherCache.loadSession()
-        if (session != null) {
-            lastForecastRaw = session.forecast
-            lastAirRaw = session.airQuality
-            val cachedWeather = session.forecast?.toWeatherData()
-            val cachedAir = session.airQuality?.toAirData()
-            _state.update {
-                it.copy(
-                    city = session.city.toCity(),
-                    usingDeviceLocation = session.usingDeviceLocation,
-                    isManualCity = session.isManualCity,
-                    weather = cachedWeather,
-                    air = cachedAir,
-                    loading = cachedWeather == null,
-                    searchHistory = history,
-                )
-            }
-        } else if (history.isNotEmpty()) {
+        val pages = session?.pages.orEmpty().map { cached ->
+            val city = cached.city.toCity()
+            val key = cityKey(city)
+            cached.forecast?.let { rawForecast[key] = it }
+            cached.airQuality?.let { rawAir[key] = it }
+            val weather = cached.forecast?.toWeatherData()
+            val air = cached.airQuality?.toAirData()
+            CityPage(
+                city = city,
+                weather = weather,
+                air = air,
+                loading = weather == null,
+                usingDeviceLocation = cached.usingDeviceLocation,
+                isManualCity = cached.isManualCity,
+                updatedAtMs = cached.savedAtMs,
+                // 冷启动先标记为缓存数据，联网成功后才换成实时数据
+                fromCache = weather != null || air != null,
+            )
+        }
+        if (pages.isEmpty()) {
             _state.update { it.copy(searchHistory = history) }
+            return
+        }
+        val activeIndex = (session?.activeIndex ?: 0).coerceIn(0, pages.lastIndex)
+        _state.update {
+            it.copy(pages = pages, activeIndex = activeIndex, searchHistory = history)
         }
     }
 
     private suspend fun locateAndLoad(context: Context, showLoading: Boolean) {
         val hasPermission = LocationResolver.hasPermission(context)
         _state.update {
-            it.copy(
-                locating = hasPermission,
-                loading = showLoading,
-                syncing = !showLoading,
-                error = null,
-            )
+            it.copy(locating = hasPermission, locationDenied = !hasPermission)
         }
+        if (!hasPermission) {
+            _state.update { it.copy(locating = false) }
+            loadCurrent(showLoading = showLoading)
+            return
+        }
+        val location = withTimeoutOrNull(12.seconds) {
+            runCatching { LocationResolver.lastKnown(context) }.getOrNull()
+        }
+        applyLocation(location, showLoading)
+        _state.update { it.copy(locating = false) }
+    }
 
-        val location = if (hasPermission) {
-            withTimeoutOrNull(7.seconds) {
-                runCatching { LocationResolver.lastKnown(context) }.getOrNull()
+    private fun applyLocation(location: Location?, showLoading: Boolean) {
+        if (location == null) {
+            loadCurrent(showLoading = showLoading)
+            return
+        }
+        val (name, region) = RegionNames.nearest(location.latitude, location.longitude)
+        val located = City(name, region, location.latitude, location.longitude)
+        val pages = _state.value.pages
+
+        val sameCityIndex = pages.indexOfFirst { SearchHistory.sameCity(it.city, located) }
+        if (sameCityIndex >= 0) {
+            _state.update { state ->
+                state.copy(
+                    activeIndex = sameCityIndex,
+                    pages = state.pages.mapIndexed { index, page ->
+                        if (index == sameCityIndex) {
+                            page.copy(usingDeviceLocation = true, isManualCity = false)
+                        } else {
+                            page
+                        }
+                    },
+                )
             }
-        } else {
-            null
+            val page = _state.value.pages[sameCityIndex]
+            load(located, showLoading = showLoading && page.weather == null)
+            return
         }
 
-        val city = if (location != null) {
-            val (name, region) = RegionNames.nearest(location.latitude, location.longitude)
-            City(name, region, location.latitude, location.longitude)
-        } else {
-            _state.value.city
+        // 定位城市占据「定位页」的位置；没有定位页时，优先顶掉还在占位的默认城市页
+        val locationIndex = pages.indexOfFirst { it.usingDeviceLocation }
+        val placeholderIndex = pages.indexOfFirst { !it.isManualCity && !it.usingDeviceLocation }
+        val slotIndex = if (locationIndex >= 0) locationIndex else placeholderIndex
+        if (slotIndex >= 0) {
+            val previous = pages[slotIndex]
+            val cityChanged = !SearchHistory.sameCity(previous.city, located)
+            if (cityChanged) {
+                // 定位城市变了，旧城市的数据与请求都要作废，否则会串数据
+                loadJobs.remove(cityKey(previous.city))?.cancel()
+                rawForecast.remove(cityKey(previous.city))
+                rawAir.remove(cityKey(previous.city))
+            }
+            _state.update { state ->
+                state.copy(
+                    activeIndex = slotIndex,
+                    pages = state.pages.mapIndexed { index, page ->
+                        if (index == slotIndex) {
+                            page.copy(
+                                city = located,
+                                weather = if (cityChanged) null else page.weather,
+                                air = if (cityChanged) null else page.air,
+                                fromCache = if (cityChanged) false else page.fromCache,
+                                updatedAtMs = if (cityChanged) 0L else page.updatedAtMs,
+                                usingDeviceLocation = true,
+                                isManualCity = false,
+                                weatherError = null,
+                                airError = null,
+                            )
+                        } else {
+                            page
+                        }
+                    },
+                )
+            }
+            load(located, showLoading = showLoading || cityChanged)
+            return
         }
 
-        val prevCity = _state.value.city
-        val cityChanged = prevCity.name != city.name ||
-            prevCity.region != city.region ||
-            kotlin.math.abs(prevCity.latitude - city.latitude) >= 0.001 ||
-            kotlin.math.abs(prevCity.longitude - city.longitude) >= 0.001
-        if (cityChanged) {
-            lastForecastRaw = null
-            lastAirRaw = null
+        val newPage = CityPage(
+            city = located,
+            loading = true,
+            usingDeviceLocation = true,
+            isManualCity = false,
+        )
+        _state.update { state ->
+            state.copy(pages = listOf(newPage) + state.pages, activeIndex = 0)
         }
-
-        _state.update {
-            it.copy(
-                city = city,
-                weather = if (cityChanged) null else it.weather,
-                air = if (cityChanged) null else it.air,
-                locating = false,
-                usingDeviceLocation = location != null,
-                isManualCity = false,
-                locationDenied = !hasPermission,
-            )
-        }
-        load(showLoading = showLoading || cityChanged, userPull = false)
+        load(located, showLoading = true)
     }
 
     fun onLocationPermissionGranted(context: Context) {
@@ -153,125 +220,188 @@ class WeatherViewModel(
             start(appContext)
             return
         }
-        // 仅在非手动选城时自动重新定位
-        if (!_state.value.isManualCity) {
-            loadJob?.cancel()
-            loadJob = viewModelScope.launch {
-                locateAndLoad(appContext, showLoading = _state.value.weather == null)
+        // 手动选城时不因为授权而把城市跳走
+        if (!_state.value.active.isManualCity) {
+            viewModelScope.launch {
+                locateAndLoad(appContext, showLoading = _state.value.active.weather == null)
             }
         }
     }
 
-    /** 下拉刷新或点击右上角刷新按钮触发 */
+    /** 下拉刷新 / 右上角刷新按钮：只刷当前城市 */
     fun refresh() {
-        loadJob?.cancel()
-        loadJob = viewModelScope.launch {
-            load(showLoading = _state.value.weather == null, userPull = true)
+        loadCurrent(showLoading = false, userPull = true)
+    }
+
+    fun refreshAll() {
+        val pages = _state.value.pages
+        pages.forEachIndexed { index, page ->
+            load(page.city, showLoading = false, userPull = index == _state.value.activeIndex)
         }
     }
 
-    private suspend fun load(showLoading: Boolean, userPull: Boolean) {
-        val city = _state.value.city
-        _state.update {
-            it.copy(
-                loading = showLoading,
-                refreshing = userPull,
-                syncing = !showLoading && !userPull,
-                error = null,
-            )
-        }
-
-        val weatherDeferred = viewModelScope.async { runCatching { repository.fetchForecast(city) } }
-        val airDeferred = viewModelScope.async { runCatching { repository.fetchAirQuality(city) } }
-
-        val weatherResult = weatherDeferred.await()
-        val airResult = airDeferred.await()
-
-        val weatherPair = weatherResult.getOrNull()
-        val airPair = airResult.getOrNull()
-        val weather: WeatherData? = weatherPair?.first
-        val air: AirData? = airPair?.first
-
-        if (weatherPair != null) lastForecastRaw = weatherPair.second
-        if (airPair != null) lastAirRaw = airPair.second
-
-        val error = weatherResult.exceptionOrNull()?.let { describe(it) }
-            ?: airResult.exceptionOrNull()?.let { describe(it) }
-
-        _state.update {
-            it.copy(
-                weather = weather ?: it.weather,
-                air = air ?: it.air,
-                loading = false,
-                refreshing = false,
-                syncing = false,
-                error = error,
-            )
-        }
-
-        persistCurrentSession()
+    private fun loadCurrent(showLoading: Boolean, userPull: Boolean = false) {
+        load(_state.value.active.city, showLoading = showLoading, userPull = userPull)
     }
 
-    private fun persistCurrentSession() {
+    private fun load(city: City, showLoading: Boolean, userPull: Boolean = false) {
+        val key = cityKey(city)
+        loadJobs[key]?.cancel()
+        loadJobs[key] = viewModelScope.launch {
+            mutatePage(key) {
+                it.copy(
+                    loading = showLoading && it.weather == null,
+                    syncing = !showLoading && it.weather != null,
+                    weatherError = null,
+                    airError = null,
+                )
+            }
+            if (userPull) _state.update { it.copy(refreshing = true) }
+
+            // coroutineScope 让两个请求成为本任务的子协程：取消任务即可真正中断请求
+            val (weatherResult, airResult) = coroutineScope {
+                val weatherRequest = async { runCatching { repository.fetchForecast(city) } }
+                val airRequest = async { runCatching { repository.fetchAirQuality(city) } }
+                weatherRequest.await() to airRequest.await()
+            }
+
+            val weatherPair = weatherResult.getOrNull()
+            val airPair = airResult.getOrNull()
+            if (weatherPair != null) rawForecast[key] = weatherPair.second
+            if (airPair != null) rawAir[key] = airPair.second
+            val fetchedAt = System.currentTimeMillis()
+            val success = weatherPair != null || airPair != null
+
+            mutatePage(key) { page ->
+                page.copy(
+                    weather = weatherPair?.first ?: page.weather,
+                    air = airPair?.first ?: page.air,
+                    loading = false,
+                    syncing = false,
+                    weatherError = weatherResult.exceptionOrNull()?.let { describe(it) },
+                    airError = airResult.exceptionOrNull()?.let { describe(it) },
+                    updatedAtMs = if (success) fetchedAt else page.updatedAtMs,
+                    fromCache = if (success) false else page.fromCache,
+                )
+            }
+            _state.update { it.copy(refreshing = false) }
+            persist()
+        }
+    }
+
+    private fun mutatePage(key: String, transform: (CityPage) -> CityPage) {
+        _state.update { state ->
+            val index = state.pages.indexOfFirst { cityKey(it.city) == key }
+            if (index < 0) {
+                state
+            } else {
+                state.copy(
+                    pages = state.pages.toMutableList().also { it[index] = transform(it[index]) },
+                )
+            }
+        }
+    }
+
+    private fun persist() {
         val weatherCache = cache ?: return
         val current = _state.value
-        weatherCache.saveSession(
-            CachedSession(
-                city = CachedCity.from(current.city),
-                usingDeviceLocation = current.usingDeviceLocation,
-                isManualCity = current.isManualCity,
-                forecast = lastForecastRaw,
-                airQuality = lastAirRaw,
-                savedAtMs = System.currentTimeMillis(),
-            ),
-        )
+        val pages = current.pages.map { page ->
+            val key = cityKey(page.city)
+            CachedPage(
+                city = CachedCity.from(page.city),
+                usingDeviceLocation = page.usingDeviceLocation,
+                isManualCity = page.isManualCity,
+                forecast = rawForecast[key],
+                airQuality = rawAir[key],
+                savedAtMs = page.updatedAtMs,
+            )
+        }
+        weatherCache.saveSession(CachedSession(pages = pages, activeIndex = current.activeIndex))
     }
 
     private fun describe(error: Throwable): String = when {
         error is java.net.UnknownHostException -> "网络不可用，请检查连接"
         error is java.net.SocketTimeoutException -> "请求超时，请稍后重试"
+        error is retrofit2.HttpException -> "服务返回 ${error.code()}，请稍后重试"
         else -> error.message?.takeIf { it.isNotBlank() } ?: "加载失败，请稍后重试"
     }
 
-    fun selectCity(city: City, recordHistory: Boolean = true) {
-        loadJob?.cancel()
-        val sameCity = _state.value.city.name == city.name &&
-            _state.value.city.region == city.region &&
-            kotlin.math.abs(_state.value.city.latitude - city.latitude) < 0.001 &&
-            kotlin.math.abs(_state.value.city.longitude - city.longitude) < 0.001
+    /** 横向滑动停稳后回调：记录当前页，并给还没有数据的城市补一次请求 */
+    fun onCitySettled(index: Int) {
+        val pages = _state.value.pages
+        if (index !in pages.indices) return
+        if (_state.value.activeIndex != index) {
+            _state.update { it.copy(activeIndex = index) }
+        }
+        val page = pages[index]
+        // 只有滑到这一页才请求，避免一次启动并发打满所有城市
+        if (page.weather == null && !page.loading) {
+            load(page.city, showLoading = true)
+        }
+        persist()
+    }
 
-        val updatedHistory = if (recordHistory) {
-            SearchHistory.record(_state.value.searchHistory, city).also {
-                cache?.saveSearchHistory(it)
+    fun selectCity(city: City, recordHistory: Boolean = true) {
+        val current = _state.value
+        val history = if (recordHistory) {
+            SearchHistory.record(current.searchHistory, city).also { cache?.saveSearchHistory(it) }
+        } else {
+            current.searchHistory
+        }
+
+        val existingIndex = current.pages.indexOfFirst { SearchHistory.sameCity(it.city, city) }
+        if (existingIndex >= 0) {
+            _state.update { it.copy(activeIndex = existingIndex, searchHistory = history, regionQuery = "") }
+            val page = _state.value.pages[existingIndex]
+            load(page.city, showLoading = page.weather == null)
+            persist()
+            return
+        }
+
+        // 首页还只是「默认城市占位」时直接替换，避免留下一页永远用不上的深圳
+        val onlyPlaceholder = current.pages.size == 1 &&
+            !current.pages[0].usingDeviceLocation &&
+            !current.pages[0].isManualCity &&
+            current.pages[0].weather == null
+        if (onlyPlaceholder) {
+            val page = CityPage(city = city, isManualCity = true, loading = true)
+            _state.update {
+                it.copy(pages = listOf(page), activeIndex = 0, searchHistory = history, regionQuery = "")
             }
         } else {
-            _state.value.searchHistory
+            val newPage = CityPage(city = city, isManualCity = true, loading = true)
+            _state.update {
+                it.copy(
+                    pages = it.pages + newPage,
+                    activeIndex = it.pages.size,
+                    searchHistory = history,
+                    regionQuery = "",
+                )
+            }
         }
+        load(city, showLoading = true)
+        persist()
+    }
 
-        if (!sameCity) {
-            lastForecastRaw = null
-            lastAirRaw = null
-        }
+    fun removeCity(city: City) {
+        val current = _state.value
+        if (current.pages.size <= 1) return
+        val index = current.pages.indexOfFirst { SearchHistory.sameCity(it.city, city) }
+        if (index < 0) return
 
-        _state.update {
-            it.copy(
-                city = city,
-                usingDeviceLocation = false,
-                isManualCity = true,
-                weather = if (sameCity) it.weather else null,
-                air = if (sameCity) it.air else null,
-                loading = !sameCity || it.weather == null,
-                refreshing = false,
-                syncing = sameCity && it.weather != null,
-                error = null,
-                regionQuery = "",
-                searchHistory = updatedHistory,
-            )
+        val key = cityKey(city)
+        loadJobs.remove(key)?.cancel()
+        rawForecast.remove(key)
+        rawAir.remove(key)
+
+        val pages = current.pages.filterIndexed { i, _ -> i != index }
+        val activeIndex = when {
+            current.activeIndex > index -> current.activeIndex - 1
+            current.activeIndex == index -> index.coerceAtMost(pages.lastIndex)
+            else -> current.activeIndex
         }
-        persistCurrentSession()
-        loadJob = viewModelScope.launch {
-            load(showLoading = !sameCity || _state.value.weather == null, userPull = false)
-        }
+        _state.update { it.copy(pages = pages, activeIndex = activeIndex) }
+        persist()
     }
 
     fun removeSearchHistory(city: City) {
@@ -288,9 +418,8 @@ class WeatherViewModel(
     fun locateAgain(context: Context) {
         val appContext = context.applicationContext
         ensureCache(appContext)
-        loadJob?.cancel()
-        loadJob = viewModelScope.launch {
-            locateAndLoad(appContext, showLoading = _state.value.weather == null)
+        viewModelScope.launch {
+            locateAndLoad(appContext, showLoading = _state.value.active.weather == null)
         }
     }
 
@@ -311,5 +440,14 @@ class WeatherViewModel(
 
     fun selectRegion(region: Region) {
         selectCity(region.toCity(), recordHistory = true)
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        cache?.saveThemeMode(mode)
+        _state.update { it.copy(themeMode = mode) }
+    }
+
+    fun cycleThemeMode() {
+        setThemeMode(_state.value.themeMode.next())
     }
 }

@@ -49,16 +49,6 @@ interface AirQualityApi {
     ): AirQualityResponse
 }
 
-interface GeocodingApi {
-    @GET("v1/search")
-    suspend fun search(
-        @Query("name") name: String,
-        @Query("count") count: Int = 8,
-        @Query("language") language: String = "zh",
-        @Query("format") format: String = "json",
-    ): GeocodingResponse
-}
-
 object ApiFactory {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -88,5 +78,4 @@ object ApiFactory {
 
     val forecastApi: ForecastApi by lazy { retrofit("https://api.open-meteo.com/").create(ForecastApi::class.java) }
     val airQualityApi: AirQualityApi by lazy { retrofit("https://air-quality-api.open-meteo.com/").create(AirQualityApi::class.java) }
-    val geocodingApi: GeocodingApi by lazy { retrofit("https://geocoding-api.open-meteo.com/").create(GeocodingApi::class.java) }
 }

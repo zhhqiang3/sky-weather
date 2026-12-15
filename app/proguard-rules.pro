@@ -34,7 +34,6 @@
 # 保留本项目的 Retrofit 接口及其方法（注解必须一并保留，Retrofit 靠它解析路径）
 -keep,allowobfuscation interface com.hq.skyweather.data.ForecastApi
 -keep,allowobfuscation interface com.hq.skyweather.data.AirQualityApi
--keep,allowobfuscation interface com.hq.skyweather.data.GeocodingApi
 -keepclassmembers,allowobfuscation interface com.hq.skyweather.data.** {
     @retrofit2.http.* <methods>;
 }

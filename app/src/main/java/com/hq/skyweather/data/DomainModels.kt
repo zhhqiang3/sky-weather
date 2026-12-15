@@ -2,12 +2,15 @@ package com.hq.skyweather.data
 
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 
 data class WeatherData(
     val current: CurrentSnapshot,
     val hourly: List<HourlyPoint>,
     val daily: List<DailyPoint>,
     val timezone: String?,
+    /** 城市所在时区相对 UTC 的秒偏移，用于在不依赖时区库的情况下推算「城市当地的现在」 */
+    val utcOffsetSeconds: Int = 0,
 )
 
 data class CurrentSnapshot(
@@ -36,8 +39,8 @@ data class DailyPoint(
     val weatherCode: Int?,
     val maxTemperature: Double?,
     val minTemperature: Double?,
-    val sunrise: String?,
-    val sunset: String?,
+    val sunrise: LocalTime?,
+    val sunset: LocalTime?,
     val uvIndex: Double?,
     val precipitationProbability: Int?,
 )
@@ -52,6 +55,7 @@ data class AirData(
     val sulphurDioxide: Double?,
     val carbonMonoxide: Double?,
     val hourly: List<HourlyAqi>,
+    val utcOffsetSeconds: Int = 0,
 )
 
 data class HourlyAqi(

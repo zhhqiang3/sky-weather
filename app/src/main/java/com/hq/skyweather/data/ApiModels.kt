@@ -64,6 +64,7 @@ data class AirQualityResponse(
     val latitude: Double = 0.0,
     val longitude: Double = 0.0,
     val timezone: String? = null,
+    val utc_offset_seconds: Int = 0,
     val current: AirCurrent? = null,
     val hourly: AirHourly? = null,
     @SerialName("current_units") val currentUnits: Map<String, String> = emptyMap(),
@@ -87,21 +88,4 @@ data class AirHourly(
     val time: List<String> = emptyList(),
     @SerialName("us_aqi") val usAqi: List<Int?> = emptyList(),
     @SerialName("pm2_5") val pm25: List<Double?> = emptyList(),
-)
-
-@Serializable
-data class GeocodingResponse(
-    val results: List<GeoResult>? = null,
-)
-
-@Serializable
-data class GeoResult(
-    val id: Long = 0,
-    val name: String = "",
-    val latitude: Double = 0.0,
-    val longitude: Double = 0.0,
-    val country: String? = null,
-    val admin1: String? = null,
-    val admin2: String? = null,
-    val timezone: String? = null,
 )

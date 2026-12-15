@@ -33,9 +33,9 @@ data class SkyBackdropStyle(
 fun skyBackdropStyleOf(kind: WeatherKind): SkyBackdropStyle = when (kind) {
     WeatherKind.CLEAR_DAY, WeatherKind.PARTLY_DAY -> SkyBackdropStyle(
         stops = arrayOf(
-            0.0f to Color(0xFF2E86F5),
-            0.52f to Color(0xFF5BA8FF),
-            1.0f to Color(0xFF8ED1FC),
+            0.0f to Color(0xFF1B4E9C),
+            0.52f to Color(0xFF2768B6),
+            1.0f to Color(0xFF2A66A8),
         ),
         useDarkContent = false,
     )
@@ -51,9 +51,9 @@ fun skyBackdropStyleOf(kind: WeatherKind): SkyBackdropStyle = when (kind) {
 
     WeatherKind.CLOUDY -> SkyBackdropStyle(
         stops = arrayOf(
-            0.0f to Color(0xFF647E9E),
-            0.55f to Color(0xFF8FA6C2),
-            1.0f to Color(0xFFB8C8DC),
+            0.0f to Color(0xFF3B4E66),
+            0.55f to Color(0xFF4C6482),
+            1.0f to Color(0xFF5A7392),
         ),
         useDarkContent = false,
     )
@@ -141,7 +141,7 @@ fun SkyBackdrop(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = if (style.useDarkContent) 0.20f else 0.10f),
+                        Color.White.copy(alpha = if (style.useDarkContent) 0.18f else 0.05f),
                         Color.Transparent,
                     ),
                     center = Offset(w * 0.10f, h * 0.92f),

@@ -7,23 +7,44 @@
 - **天气实况与预报**
   - 按天气状态动态切换的天空渐变背景（晴日、晴夜、多云、雾、雨、雪、雷暴）与多层渐变 Canvas 矢量天气图标
   - 实况温度、体感温度、当日高低温及 WMO 天气现象中文映射
-  - 24 小时逐小时温度与降水概率柱状条
+  - 24 小时逐小时温度与降水概率柱状条，昼夜图标按当日真实日出/日落时间判定
   - 实时指标面板：湿度、风速、风向罗盘、气压、能见度、日出/日落时间
   - 7 日预报：全局归一化温度区间条与紫外线（UV）等级提示
   - 支持下拉刷新（`PullToRefreshBox`）与手动刷新
+- **多城市管理**
+  - 首页左右滑动切换城市（`HorizontalPager`），页数大于 1 时顶部显示分页指示点
+  - 地区选择页「我的城市」卡片集中管理已添加城市：定位城市带标记、当前城市高亮、可单条移除
+  - 每个城市独立请求、独立缓存、独立错误态，切换城市按城市 Key 取消上一个城市的在途请求
+- **深色 / 浅色主题**
+  - 顶栏主题按钮三态循环：跟随系统 → 浅色 → 深色
+  - 深色方案按「夜空」重新配色（非简单反色）：带蓝的深底、靠颜色抬升 + 1dp 描边表达层级、三档文字对比度约 13:1 / 7:1 / 4.5:1
+  - AQI 分级色在深色下使用提亮变体，保证重污染紫、严重污染棕仍然清晰可辨
+  - 状态栏 / 导航栏图标明暗随主题切换
 - **空气质量（AQI）**
   - 美国 AQI 标准指数、6 级色彩刻度条与分级健康建议
   - 6 项污染物实时浓度与限值进度条：PM2.5、PM10、O₃、NO₂、SO₂、CO
   - 未来 24 小时 AQI 趋势折线图与逐小时读数，支持下拉刷新
-- **本地缓存与上次打开记忆**
-  - 持久化缓存上次打开的城市、天气与空气质量快照，再次启动即刻展示上次数据并在后台静默更新
-  - 手动切换的城市自动记住，支持随时在地区选择页一键切回「当前定位」
+- **本地缓存与时效提示**
+  - 持久化缓存所有已添加城市的天气与空气质量快照，再次启动即刻展示上次数据并在后台静默更新
+  - 缓存数据会明确标注「离线缓存 · x 分钟前更新」，超过时效自动降级为骨架屏重新拉取
+  - 城市列表、当前城市、主题模式一并持久化
 - **全国地区选择（离线可用）**
   - APK 内置 `assets/china_regions.json`（3,450 条全国省 / 地级市 / 区县 / 街道镇坐标）
   - 支持关键词高亮搜索与最近搜索历史（自动去重、最近置顶、至多保留 16 条，支持单条移除与一键清空）
-- **自动定位**
-  - 启动时优先读取系统最近缓存位置，缺失时调用 FusedLocationProvider 请求当前位置（带超时保护）
-  - 未授权定位或定位失败时平滑回退至默认城市（深圳 · 南山区）
+- **自动定位（三级兜底）**
+  - 先读 30 分钟内的系统缓存位置，再尝试 Google Play Services Fused Location，最后回退到系统 `LocationManager`（各带超时保护）
+  - 无 GMS 的国产 ROM 也能定位；未授权或全部失败时回退默认城市（深圳 · 南山区）并明确提示原因
+
+## 深色主题设计说明
+
+深色模式不是把浅色调色板取反，而是按「夜空」重新设计了一层视觉语言：
+
+- **底色** `#0B1322`：带蓝倾向的深黑，避免纯黑在 OLED 上的断层观感，也延续天空语义。
+- **层级**：卡片 `#151F31` + 1dp 描边（深色下阴影不可见），卡内嵌块 `#1B2639` 再抬一层。
+- **文字三档**：主文字 `#E8EEF9`（≈13:1）、次级 `#C0CCE0`（≈7:1）、弱化 `#8B99B0`（≈4.9:1，卡在 WCAG AA 底线之上）。
+- **AQI 提亮**：重污染紫、严重污染棕在深底上对比度只有 2.9:1 / 1.7:1，因此单独维护一套提亮变体（`AqiTint.kt`），并有单测保证深色变体一定比浅色更亮。
+- **Hero 天空卡**：白天天空渐变刻意做得比初版更深（晴日 `#1B4E9C → #2A66A8`、多云 `#3B4E66 → #5A7392`），使白色文字在所有停靠点都 ≥ 4.5:1，同时保持「天空是内容锚点」的设计意图；浅色与深色共用同一套渐变。
+- 状态栏 / 导航栏图标颜色通过 `WindowInsetsControllerCompat` 跟随主题切换。
 
 ## 技术栈
 
@@ -32,10 +53,11 @@
 | 语言与构建 | Kotlin 2.4.21 · AGP 9.5.3 · Gradle 9.9.4 · Version Catalog (`libs.versions.toml`) |
 | 平台兼容 | `minSdk 26` (Android 8.0) · `compileSdk 37.1` · `targetSdk 37` · JVM 17 |
 | UI 框架 | Jetpack Compose (BOM `2026.12.00`) · Material 3 · 自绘 Canvas 组件 |
-| 架构与异步 | ViewModel + `StateFlow` + Kotlin Coroutines（天气与空气质量并发拉取） |
+| 架构与异步 | ViewModel + `StateFlow` + Kotlin Coroutines（按城市 Key 管理 Job，天气与空气质量同属一个 `loadJob` 子协程） |
 | 网络与序列化 | Retrofit 3.0 · OkHttp 5.5 · `kotlinx.serialization` |
-| 定位服务 | Android `LocationManager` + Google Play Services Location (`FusedLocationProviderClient`) |
-| 测试 | JUnit 4（DTO 映射、WMO 天气码、AQI 分级、风向计算单元测试） |
+| 定位服务 | 缓存位置 → Google Play Services Location (`FusedLocationProviderClient`) → Android `LocationManager` 三级兜底 |
+| 主题 | Compose `CompositionLocal` 色板（`SkyPalette`）+ 语义色只读属性，浅/深两套方案共用组件 |
+| 测试 | JUnit 4（DTO 映射、WMO 天气码、AQI 分级与深色变体、风向、缓存往返、城市时钟、主题循环，共 12 例） |
 
 ## 项目结构
 
@@ -48,29 +70,31 @@ app/src/main/
     ├── MainActivity.kt                # Edge-to-Edge 入口 Activity
     ├── SkyWeatherApp.kt               # Application 类
     ├── data/
-    │   ├── WeatherApi.kt              # Open-Meteo Forecast / AirQuality / Geocoding Retrofit 定义
-    │   ├── ApiModels.kt               # 接口响应序列化模型
+    │   ├── WeatherApi.kt              # Open-Meteo Forecast / AirQuality Retrofit 定义
+    │   ├── ApiModels.kt               # 接口响应序列化模型（含 utc_offset_seconds）
     │   ├── DomainModels.kt            # 领域模型（WeatherData / AirData / City）
-    │   ├── dto/Mappers.kt             # DTO → 领域模型转换
+    │   ├── dto/Mappers.kt             # DTO → 领域模型转换（含日出日落本地时间解析）
     │   ├── WeatherRepository.kt       # 数据仓库
-    │   ├── WeatherCache.kt            # 上次打开数据缓存与搜索历史（至多 16 条）
+    │   ├── WeatherCache.kt            # 多城市会话缓存（schema v2，含 v1 迁移）、搜索历史与主题模式
     │   ├── WeatherCodes.kt            # WMO 天气码、AQI 分级与风向映射
+    │   ├── CityClock.kt               # 按城市 utc_offset 计算「当地现在 / 当地今天」
+    │   ├── ThemeMode.kt               # 系统 / 浅色 / 深色 三态主题偏好
     │   └── RegionDirectory.kt         # 离线地区加载、检索与排序
     ├── location/
-    │   ├── LocationResolver.kt        # 权限检查与带超时定位封装
+    │   ├── LocationResolver.kt        # 缓存位置 → GMS → LocationManager 三级兜底定位
     │   └── RegionNames.kt             # 经纬度粗略反查主要城市名
     └── ui/
-        ├── SkyWeatherApp.kt           # 根 Composable、权限申请与底部导航栏
-        ├── WeatherUiState.kt          # 页面不可变状态
-        ├── WeatherViewModel.kt        # 定位、刷新、地区筛选业务逻辑
-        ├── Formatters.kt              # 温度、时间、数值格式化工具
+        ├── SkyWeatherApp.kt           # 根 Composable、HorizontalPager、权限申请与底部导航栏
+        ├── WeatherUiState.kt          # 多城市分页状态（CityPage 列表 + 当前页）
+        ├── WeatherViewModel.kt        # 定位、刷新、分页、地区筛选与主题切换业务逻辑
+        ├── Formatters.kt              # 温度、时间、数值、缓存时效格式化工具
         ├── AirTimeline.kt             # 空气质量分时数据过滤
         ├── screens/
         │   ├── WeatherScreen.kt       # 天气主页
         │   ├── AirQualityScreen.kt    # 空气质量详情页
-        │   └── RegionPickerScreen.kt  # 全国地区搜索与筛选页
+        │   └── RegionPickerScreen.kt  # 全国地区搜索与「我的城市」管理页
         ├── components/                # 自绘图标、天空背景、预报条、AQI 刻度等通用组件
-        └── theme/                     # 颜色、字体与 Material 3 主题
+        └── theme/                     # 浅色/深色色板（Palette.kt）、语义色（Color.kt）、AQI 提亮色（AqiTint.kt）
 ```
 
 ## 本地开发与构建

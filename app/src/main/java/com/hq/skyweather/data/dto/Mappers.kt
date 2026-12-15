@@ -57,8 +57,8 @@ fun ForecastResponse.toWeatherData(): WeatherData {
                 weatherCode = block.weatherCode.getOrNull(index),
                 maxTemperature = block.temperatureMax.getOrNull(index),
                 minTemperature = block.temperatureMin.getOrNull(index),
-                sunrise = block.sunrise.getOrNull(index),
-                sunset = block.sunset.getOrNull(index),
+                sunrise = parseDateTime(block.sunrise.getOrNull(index))?.toLocalTime(),
+                sunset = parseDateTime(block.sunset.getOrNull(index))?.toLocalTime(),
                 uvIndex = block.uvIndexMax.getOrNull(index),
                 precipitationProbability = block.precipitationProbabilityMax.getOrNull(index),
             )
@@ -70,6 +70,7 @@ fun ForecastResponse.toWeatherData(): WeatherData {
         hourly = hourlyPoints,
         daily = dailyPoints,
         timezone = timezone,
+        utcOffsetSeconds = utc_offset_seconds,
     )
 }
 
@@ -94,5 +95,6 @@ fun AirQualityResponse.toAirData(): AirData {
                 )
             }
         }.orEmpty(),
+        utcOffsetSeconds = utc_offset_seconds,
     )
 }

@@ -24,10 +24,10 @@ fun LocalTime?.timeText(): String = this?.format(timeFormatter) ?: "—"
 
 fun LocalDateTime?.hourText(): String = this?.format(DateTimeFormatter.ofPattern("HH")) ?: "--"
 
-fun LocalDate?.weekdayText(): String = when {
+fun LocalDate?.weekdayText(today: LocalDate = LocalDate.now()): String = when {
     this == null -> "—"
-    this == LocalDate.now() -> "今天"
-    this == LocalDate.now().plusDays(1) -> "明天"
+    this == today -> "今天"
+    this == today.plusDays(1) -> "明天"
     else -> weekdayNames[this.dayOfWeek.value - 1]
 }
 
@@ -42,3 +42,15 @@ fun LocalDateTime?.dayPeriodText(): String = when (this?.hour ?: 0) {
 }
 
 fun Int?.aqiText(): String = this?.toString() ?: "—"
+
+/** 把时间戳读成人话：刚刚 / 12 分钟前 / 3 小时前 / 2 天前 */
+fun ageText(timestampMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+    if (timestampMs <= 0L) return "刚刚"
+    val diff = (nowMs - timestampMs).coerceAtLeast(0L)
+    return when {
+        diff < 60_000L -> "刚刚"
+        diff < 3_600_000L -> "${diff / 60_000L} 分钟前"
+        diff < 86_400_000L -> "${diff / 3_600_000L} 小时前"
+        else -> "${diff / 86_400_000L} 天前"
+    }
+}

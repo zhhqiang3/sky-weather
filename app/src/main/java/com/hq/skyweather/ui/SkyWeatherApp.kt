@@ -1,19 +1,15 @@
 package com.hq.skyweather.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -28,7 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -38,32 +34,31 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hq.skyweather.data.WeatherKind
 import com.hq.skyweather.location.LocationResolver
-import com.hq.skyweather.ui.components.CaptionText
-import com.hq.skyweather.ui.components.InfoChip
-import com.hq.skyweather.ui.components.SkyCard
 import com.hq.skyweather.ui.components.WeatherIcon
 import com.hq.skyweather.ui.screens.AirQualityScreen
 import com.hq.skyweather.ui.screens.RegionPickerScreen
 import com.hq.skyweather.ui.screens.WeatherScreen
+import com.hq.skyweather.ui.theme.CardWhite
 import com.hq.skyweather.ui.theme.ChipBackground
 import com.hq.skyweather.ui.theme.Muted
-import com.hq.skyweather.ui.theme.Navy
 import com.hq.skyweather.ui.theme.PageBackground
 import com.hq.skyweather.ui.theme.SkyBlue
-import com.hq.skyweather.ui.theme.Track
-import kotlinx.coroutines.flow.StateFlow
 
 @Composable
-fun SkyWeatherApp(viewModel: WeatherViewModel = viewModel()) {
+fun SkyWeatherApp(
+    viewModel: WeatherViewModel = viewModel(),
+    darkTheme: Boolean = isSystemInDarkTheme(),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var permissionRequested by rememberSaveable { mutableStateOf(false) }
 
-    val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->
         if (grants.values.any { it }) {
             viewModel.onLocationPermissionGranted(context)
@@ -89,14 +84,7 @@ fun SkyWeatherApp(viewModel: WeatherViewModel = viewModel()) {
         RegionPickerScreen(
             state = state,
             viewModel = viewModel,
-            onSelectCity = { city ->
-                viewModel.selectCity(city)
-                showSearch = false
-            },
-            onUseCurrentLocation = {
-                viewModel.locateAgain(context)
-                showSearch = false
-            },
+            onDone = { showSearch = false },
             onBack = { showSearch = false },
         )
         return
@@ -105,13 +93,13 @@ fun SkyWeatherApp(viewModel: WeatherViewModel = viewModel()) {
     Scaffold(
         containerColor = PageBackground,
         bottomBar = {
-            NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
+            NavigationBar(containerColor = CardWhite, tonalElevation = 0.dp) {
                 NavigationBarItem(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
                     icon = {
                         WeatherIcon(
-                            kind = com.hq.skyweather.data.WeatherKind.PARTLY_DAY,
+                            kind = WeatherKind.PARTLY_DAY,
                             modifier = Modifier.size(24.dp),
                             tintOverride = if (selectedTab == 0) SkyBlue else Muted,
                         )
@@ -144,17 +132,58 @@ fun SkyWeatherApp(viewModel: WeatherViewModel = viewModel()) {
     ) { padding ->
         Box(Modifier.padding(bottom = padding.calculateBottomPadding())) {
             when (selectedTab) {
-                0 -> WeatherScreen(
+                0 -> WeatherPager(
                     state = state,
                     viewModel = viewModel,
+                    darkTheme = darkTheme,
                     onOpenSearch = { showSearch = true },
                 )
                 else -> AirQualityScreen(
-                    state = state,
+                    page = state.active,
                     onRefresh = viewModel::refresh,
+                    isRefreshing = state.refreshing,
                 )
             }
         }
+    }
+}
+
+/** 横向分页的城市容器：一页一个城市，滑到哪页就加载哪页 */
+@Composable
+private fun WeatherPager(
+    state: WeatherUiState,
+    viewModel: WeatherViewModel,
+    darkTheme: Boolean,
+    onOpenSearch: () -> Unit,
+) {
+    val pagerState = rememberPagerState(
+        initialPage = state.activeIndex.coerceIn(0, (state.pages.size - 1).coerceAtLeast(0)),
+        pageCount = { state.pages.size },
+    )
+
+    // 新增 / 删除城市、或从搜索页选中别的城市后，把分页对齐到当前城市
+    LaunchedEffect(state.activeIndex, state.pages.size) {
+        if (pagerState.currentPage != state.activeIndex &&
+            state.activeIndex in 0 until state.pages.size
+        ) {
+            pagerState.scrollToPage(state.activeIndex)
+        }
+    }
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.collect { viewModel.onCitySettled(it) }
+    }
+
+    HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { index ->
+        val page = state.pages.getOrNull(index) ?: return@HorizontalPager
+        WeatherScreen(
+            state = state,
+            page = page,
+            pageIndex = index,
+            viewModel = viewModel,
+            darkTheme = darkTheme,
+            onOpenSearch = onOpenSearch,
+        )
     }
 }
 

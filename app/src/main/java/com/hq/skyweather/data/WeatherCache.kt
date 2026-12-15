@@ -29,9 +29,28 @@ data class CachedCity(
     }
 }
 
+/** 单个城市页的缓存快照 */
+@Serializable
+data class CachedPage(
+    val city: CachedCity,
+    val usingDeviceLocation: Boolean = false,
+    val isManualCity: Boolean = false,
+    val forecast: ForecastResponse? = null,
+    val airQuality: AirQualityResponse? = null,
+    val savedAtMs: Long = 0L,
+)
+
+/** 缓存会话：多城市 + 当前停留的页码 */
 @Serializable
 data class CachedSession(
-    val city: CachedCity,
+    val pages: List<CachedPage> = emptyList(),
+    val activeIndex: Int = 0,
+)
+
+/** 1.x 的单城市缓存结构，仅用于读取旧数据做迁移 */
+@Serializable
+private data class LegacySession(
+    val city: CachedCity? = null,
     val usingDeviceLocation: Boolean = false,
     val isManualCity: Boolean = false,
     val forecast: ForecastResponse? = null,
@@ -58,12 +77,20 @@ object SearchHistory {
 
     private fun dedupeKey(city: City): String =
         "${city.name.trim()}|${city.region?.trim().orEmpty()}"
+
+    /** 城市是否指同一个地点：同名同归属，且坐标几乎重合 */
+    fun sameCity(a: City, b: City): Boolean =
+        a.name.trim() == b.name.trim() &&
+            a.region?.trim().orEmpty() == b.region?.trim().orEmpty() &&
+            kotlin.math.abs(a.latitude - b.latitude) < 0.001 &&
+            kotlin.math.abs(a.longitude - b.longitude) < 0.001
 }
 
 /**
  * 本地持久化缓存：
- * 1. 记录上次打开的城市、天气与空气质量数据，冷启动时立即展示，避免白屏等待；
- * 2. 持久化地区搜索历史（最多 16 条）。
+ * 1. 记录多城市各自的天气与空气质量快照，冷启动时立即展示，避免白屏等待；
+ * 2. 持久化当前停留的城市与地区搜索历史（最多 16 条）；
+ * 3. 持久化主题模式。
  */
 class WeatherCache(context: Context) {
 
@@ -76,13 +103,35 @@ class WeatherCache(context: Context) {
     }
 
     fun loadSession(): CachedSession? {
-        val raw = prefs.getString(KEY_LAST_SESSION, null) ?: return null
-        return runCatching { json.decodeFromString<CachedSession>(raw) }.getOrNull()
+        val rawV2 = prefs.getString(KEY_SESSION_V2, null)
+        if (rawV2 != null) {
+            return runCatching { json.decodeFromString<CachedSession>(rawV2) }.getOrNull()
+        }
+        return migrateLegacySession()
     }
 
     fun saveSession(session: CachedSession) {
         val raw = runCatching { json.encodeToString(session) }.getOrNull() ?: return
-        prefs.edit().putString(KEY_LAST_SESSION, raw).apply()
+        prefs.edit().putString(KEY_SESSION_V2, raw).apply()
+    }
+
+    /** 1.x → 2.x：把单城市缓存转成只有一页的城市列表，随后删除旧键 */
+    private fun migrateLegacySession(): CachedSession? {
+        val raw = prefs.getString(KEY_SESSION_V1, null) ?: return null
+        val legacy = runCatching { json.decodeFromString<LegacySession>(raw) }.getOrNull() ?: return null
+        val city = legacy.city ?: return null
+        val page = CachedPage(
+            city = city,
+            usingDeviceLocation = legacy.usingDeviceLocation,
+            isManualCity = legacy.isManualCity,
+            forecast = legacy.forecast,
+            airQuality = legacy.airQuality,
+            savedAtMs = legacy.savedAtMs,
+        )
+        val migrated = CachedSession(pages = listOf(page), activeIndex = 0)
+        saveSession(migrated)
+        prefs.edit().remove(KEY_SESSION_V1).apply()
+        return migrated
     }
 
     fun loadSearchHistory(): List<City> {
@@ -100,9 +149,17 @@ class WeatherCache(context: Context) {
         prefs.edit().putString(KEY_SEARCH_HISTORY, raw).apply()
     }
 
+    fun loadThemeMode(): ThemeMode = ThemeMode.of(prefs.getString(KEY_THEME_MODE, null))
+
+    fun saveThemeMode(mode: ThemeMode) {
+        prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "sky_weather_cache"
-        private const val KEY_LAST_SESSION = "last_session_v1"
+        private const val KEY_SESSION_V2 = "session_v2"
+        private const val KEY_SESSION_V1 = "last_session_v1"
         private const val KEY_SEARCH_HISTORY = "search_history_v1"
+        private const val KEY_THEME_MODE = "theme_mode"
     }
 }

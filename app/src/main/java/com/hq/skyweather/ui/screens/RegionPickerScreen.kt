@@ -67,20 +67,22 @@ import com.hq.skyweather.data.SearchHistory
 import com.hq.skyweather.ui.WeatherUiState
 import com.hq.skyweather.ui.WeatherViewModel
 import com.hq.skyweather.ui.components.CaptionText
+import com.hq.skyweather.ui.theme.CardInset
+import com.hq.skyweather.ui.theme.CardWhite
 import com.hq.skyweather.ui.theme.ChipBackground
 import com.hq.skyweather.ui.theme.Divider
 import com.hq.skyweather.ui.theme.Muted
 import com.hq.skyweather.ui.theme.Navy
 import com.hq.skyweather.ui.theme.PageBackground
 import com.hq.skyweather.ui.theme.SkyBlue
+import com.hq.skyweather.ui.theme.SkyBlueSoft
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RegionPickerScreen(
     state: WeatherUiState,
     viewModel: WeatherViewModel,
-    onSelectCity: (City) -> Unit,
-    onUseCurrentLocation: () -> Unit,
+    onDone: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -118,7 +120,10 @@ fun RegionPickerScreen(
                 color = Navy,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onUseCurrentLocation) {
+            TextButton(onClick = {
+                viewModel.locateAgain(context)
+                onDone()
+            }) {
                 Icon(
                     Icons.Filled.LocationOn,
                     contentDescription = null,
@@ -150,8 +155,8 @@ fun RegionPickerScreen(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = Color.White,
-                unfocusedContainerColor = Color.White,
+                focusedContainerColor = CardInset,
+                unfocusedContainerColor = CardInset,
                 focusedBorderColor = SkyBlue,
                 unfocusedBorderColor = SkyBlue.copy(alpha = 0.35f),
                 cursorColor = SkyBlue,
@@ -160,11 +165,48 @@ fun RegionPickerScreen(
 
         Spacer(Modifier.height(12.dp))
 
+        // 已添加的城市：横向滑动就是按这里的顺序切换
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(22.dp),
+            color = CardWhite,
+            border = BorderStroke(1.dp, Divider),
+        ) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("我的城市", style = MaterialTheme.typography.titleMedium, color = Navy)
+                    Spacer(Modifier.width(6.dp))
+                    CaptionText("共 ${state.pages.size} 个 · 左右滑动切换")
+                }
+                Spacer(Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    state.pages.forEach { page ->
+                        MyCityChip(
+                            city = page.city,
+                            isActive = SearchHistory.sameCity(page.city, state.active.city),
+                            usingDeviceLocation = page.usingDeviceLocation,
+                            canRemove = state.pages.size > 1,
+                            onClick = {
+                                viewModel.selectCity(page.city, recordHistory = false)
+                                onDone()
+                            },
+                            onRemove = { viewModel.removeCity(page.city) },
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
         if (showHistory) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
-                color = Color.White,
+                color = CardWhite,
                 border = BorderStroke(1.dp, Divider),
             ) {
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
@@ -198,7 +240,7 @@ fun RegionPickerScreen(
                         state.searchHistory.forEach { city ->
                             HistoryChip(
                                 city = city,
-                                onClick = { onSelectCity(city) },
+                                onClick = { viewModel.selectCity(city) },
                                 onRemove = { viewModel.removeSearchHistory(city) },
                             )
                         }
@@ -221,7 +263,7 @@ fun RegionPickerScreen(
                     .fillMaxWidth()
                     .weight(1f)
                     .clip(RoundedCornerShape(28.dp))
-                    .background(Color.White)
+                    .background(CardWhite)
                     .border(1.dp, Divider, RoundedCornerShape(28.dp)),
             ) {
                 if (results.isEmpty()) {
@@ -248,7 +290,10 @@ fun RegionPickerScreen(
                             RegionRow(
                                 region = region,
                                 query = state.regionQuery,
-                                onClick = { onSelectCity(region.toCity()) },
+                                onClick = {
+                                    viewModel.selectCity(region.toCity())
+                                    onDone()
+                                },
                             )
                             Box(
                                 Modifier
@@ -269,7 +314,61 @@ fun RegionPickerScreen(
                 .padding(vertical = 10.dp),
             contentAlignment = Alignment.Center,
         ) {
-            CaptionText("点击地区即可切换天气 · 共 ${results.size} 个地区")
+            CaptionText("点选地区即添加为可滑动切换的城市 · 共 ${results.size} 个地区")
+        }
+    }
+}
+
+@Composable
+private fun MyCityChip(
+    city: City,
+    isActive: Boolean,
+    usingDeviceLocation: Boolean,
+    canRemove: Boolean,
+    onClick: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(100.dp),
+        color = if (isActive) SkyBlueSoft else ChipBackground,
+        modifier = Modifier.clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (usingDeviceLocation) {
+                Icon(
+                    Icons.Filled.LocationOn,
+                    contentDescription = null,
+                    tint = SkyBlue,
+                    modifier = Modifier.size(13.dp),
+                )
+                Spacer(Modifier.width(3.dp))
+            }
+            Text(
+                text = city.name,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (isActive) SkyBlue else Navy,
+                fontWeight = FontWeight.Medium,
+            )
+            if (canRemove) {
+                Spacer(Modifier.width(2.dp))
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onRemove),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "移除 ${city.name}",
+                        tint = Muted,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -286,7 +385,7 @@ private fun HistoryChip(
         modifier = Modifier.clickable(onClick = onClick),
     ) {
         Row(
-            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -295,10 +394,11 @@ private fun HistoryChip(
                 color = Navy,
                 fontWeight = FontWeight.Medium,
             )
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(2.dp))
+            // 触控目标扩到 32dp，原来 18dp 太容易点不中
             Box(
                 modifier = Modifier
-                    .size(18.dp)
+                    .size(32.dp)
                     .clip(RoundedCornerShape(50))
                     .clickable(onClick = onRemove),
                 contentAlignment = Alignment.Center,
@@ -307,7 +407,7 @@ private fun HistoryChip(
                     imageVector = Icons.Filled.Close,
                     contentDescription = "移除 ${city.name}",
                     tint = Muted,
-                    modifier = Modifier.size(12.dp),
+                    modifier = Modifier.size(13.dp),
                 )
             }
         }
@@ -339,7 +439,7 @@ private fun RegionRow(
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = highlightMatch(region.name, query),
+                    text = highlightMatch(region.name, query, SkyBlue),
                     style = MaterialTheme.typography.titleMedium,
                     color = Navy,
                     maxLines = 1,
@@ -374,14 +474,14 @@ private fun RegionRow(
     }
 }
 
-private fun highlightMatch(name: String, query: String): AnnotatedString {
+private fun highlightMatch(name: String, query: String, highlight: Color): AnnotatedString {
     val trimmed = query.trim()
     if (trimmed.isEmpty()) return AnnotatedString(name)
     val start = name.indexOf(trimmed, ignoreCase = true)
     if (start < 0) return AnnotatedString(name)
     return buildAnnotatedString {
         append(name.substring(0, start))
-        withStyle(SpanStyle(color = SkyBlue, fontWeight = FontWeight.Bold)) {
+        withStyle(SpanStyle(color = highlight, fontWeight = FontWeight.Bold)) {
             append(name.substring(start, start + trimmed.length))
         }
         append(name.substring(start + trimmed.length))
@@ -390,6 +490,7 @@ private fun highlightMatch(name: String, query: String): AnnotatedString {
 
 @Composable
 private fun PinGlyph(color: Color) {
+    val holeColor = CardWhite
     Canvas(Modifier.size(17.dp)) {
         val w = size.width
         val h = size.height
@@ -402,6 +503,6 @@ private fun PinGlyph(color: Color) {
             close()
         }
         drawPath(path, color)
-        drawCircle(Color.White, radius = w * 0.14f, center = Offset(w * 0.5f, h * 0.32f))
+        drawCircle(holeColor, radius = w * 0.14f, center = Offset(w * 0.5f, h * 0.32f))
     }
 }

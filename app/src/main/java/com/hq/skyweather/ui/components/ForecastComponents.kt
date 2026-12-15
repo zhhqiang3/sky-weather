@@ -31,16 +31,19 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hq.skyweather.data.DailyPoint
 import com.hq.skyweather.data.HourlyPoint
 import com.hq.skyweather.data.WeatherKind
 import com.hq.skyweather.data.weatherLabel
+import com.hq.skyweather.data.weatherShortLabel
 import com.hq.skyweather.ui.hourText
 import com.hq.skyweather.ui.shortDateText
 import com.hq.skyweather.ui.temperatureText
 import com.hq.skyweather.ui.weekdayText
+import com.hq.skyweather.ui.theme.CardInset
 import com.hq.skyweather.ui.theme.ChipBackground
 import com.hq.skyweather.ui.theme.CloudBlue
 import com.hq.skyweather.ui.theme.Divider
@@ -49,11 +52,15 @@ import com.hq.skyweather.ui.theme.Navy
 import com.hq.skyweather.ui.theme.SkyBlue
 import com.hq.skyweather.ui.theme.Track
 import com.hq.skyweather.ui.theme.WarmOrange
+import java.time.LocalDate
+import java.time.LocalTime
 
 @Composable
 fun HourlyStrip(
     hours: List<HourlyPoint>,
     isDay: Boolean,
+    sunrise: LocalTime?,
+    sunset: LocalTime?,
     modifier: Modifier = Modifier,
 ) {
     LazyRow(
@@ -63,7 +70,14 @@ fun HourlyStrip(
     ) {
         itemsIndexed(hours, key = { index, _ -> index }) { index, point ->
             val current = index == 0
-            val hourIsDay = point.time?.hour?.let { it in 6..18 } ?: isDay
+            val hourIsDay = point.time?.toLocalTime()?.let { time ->
+                if (sunrise != null && sunset != null && sunset.isAfter(sunrise)) {
+                    // 用当天真实日出日落判断昼夜，而不是固定的 6:00–18:00
+                    !time.isBefore(sunrise) && !time.isAfter(sunset)
+                } else {
+                    time.hour in 6..18
+                }
+            } ?: isDay
             HourlyColumn(
                 label = if (current) "现在" else point.time.hourText() + ":00",
                 temperature = point.temperature,
@@ -128,10 +142,13 @@ fun PrecipitationBar(probability: Int?, modifier: Modifier = Modifier) {
         targetValue = ((probability ?: 0) / 100f).coerceIn(0f, 1f),
         label = "precipBar",
     )
+    // 绘制 lambda 不在 Composable 上下文，颜色先取出来
+    val trackColor = Track
+    val barColor = SkyBlue
     Canvas(modifier) {
         val corner = CornerRadius(size.width / 2f, size.width / 2f)
         drawRoundRect(
-            color = Track,
+            color = trackColor,
             topLeft = Offset.Zero,
             size = Size(size.width, size.height),
             cornerRadius = corner,
@@ -140,7 +157,7 @@ fun PrecipitationBar(probability: Int?, modifier: Modifier = Modifier) {
         if (filled > 0f) {
             drawRoundRect(
                 brush = Brush.verticalGradient(
-                    colors = listOf(SkyBlue.copy(alpha = 0.55f), SkyBlue),
+                    colors = listOf(barColor.copy(alpha = 0.55f), barColor),
                     startY = size.height - filled,
                     endY = size.height,
                 ),
@@ -155,6 +172,7 @@ fun PrecipitationBar(probability: Int?, modifier: Modifier = Modifier) {
 @Composable
 fun DailyList(
     days: List<DailyPoint>,
+    today: LocalDate,
     modifier: Modifier = Modifier,
 ) {
     val globalMin = days.mapNotNull { it.minTemperature }.minOrNull() ?: -10.0
@@ -162,7 +180,7 @@ fun DailyList(
 
     Column(modifier = modifier) {
         days.forEachIndexed { index, day ->
-            DailyRow(day = day, globalMin = globalMin, globalMax = globalMax)
+            DailyRow(day = day, globalMin = globalMin, globalMax = globalMax, today = today)
             if (index != days.lastIndex) {
                 Box(
                     Modifier
@@ -177,7 +195,7 @@ fun DailyList(
 }
 
 @Composable
-private fun DailyRow(day: DailyPoint, globalMin: Double, globalMax: Double) {
+private fun DailyRow(day: DailyPoint, globalMin: Double, globalMax: Double, today: LocalDate) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -186,7 +204,7 @@ private fun DailyRow(day: DailyPoint, globalMin: Double, globalMax: Double) {
     ) {
         Column(Modifier.width(52.dp)) {
             Text(
-                text = day.date.weekdayText(),
+                text = day.date.weekdayText(today),
                 style = MaterialTheme.typography.titleMedium,
                 color = Navy,
             )
@@ -198,7 +216,7 @@ private fun DailyRow(day: DailyPoint, globalMin: Double, globalMax: Double) {
         }
 
         Row(
-            Modifier.width(96.dp),
+            Modifier.width(104.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             WeatherIcon(
@@ -207,10 +225,12 @@ private fun DailyRow(day: DailyPoint, globalMin: Double, globalMax: Double) {
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                text = weatherLabel(day.weatherCode),
+                text = weatherShortLabel(day.weatherCode),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Navy.copy(alpha = 0.85f),
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
         }
 
@@ -252,11 +272,12 @@ fun TemperatureRangeBar(
     val span = (globalMax - globalMin).coerceAtLeast(1.0)
     val startFraction = (((min ?: globalMin) - globalMin) / span).toFloat().coerceIn(0f, 1f)
     val endFraction = (((max ?: globalMax) - globalMin) / span).toFloat().coerceIn(0f, 1f)
+    val trackColor = Track
 
     Canvas(modifier) {
         val radius = CornerRadius(size.height / 2f, size.height / 2f)
         drawRoundRect(
-            color = Track,
+            color = trackColor,
             topLeft = Offset.Zero,
             size = Size(size.width, size.height),
             cornerRadius = radius,
@@ -288,7 +309,7 @@ fun MetricTile(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xFFF7FAFF),
+        color = CardInset,
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Text(label, style = MaterialTheme.typography.labelMedium, color = Muted)

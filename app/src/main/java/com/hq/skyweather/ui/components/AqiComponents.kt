@@ -33,8 +33,10 @@ import com.hq.skyweather.ui.theme.AqiLight
 import com.hq.skyweather.ui.theme.AqiMedium
 import com.hq.skyweather.ui.theme.AqiModerate
 import com.hq.skyweather.ui.theme.AqiSevere
+import com.hq.skyweather.ui.theme.CardWhite
 import com.hq.skyweather.ui.theme.Muted
 import com.hq.skyweather.ui.theme.Navy
+import com.hq.skyweather.ui.theme.tint
 
 private val aqiSegments = listOf(
     0f to 50f,
@@ -56,6 +58,7 @@ fun AqiScale(
 ) {
     val clamped = (aqi ?: 0).coerceIn(0, 300)
     val fraction by animateFloatAsState(targetValue = clamped / 300f, label = "aqiFraction")
+    val markerColor = AqiLevel.of(aqi).tint()
 
     Column(modifier = modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth()) {
@@ -79,25 +82,27 @@ fun AqiScale(
                 }
             }
 
-            Box(
-                Modifier
-                    .fillMaxWidth(fraction.coerceIn(0.02f, 0.98f))
-                    .height(12.dp),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
+            if (aqi != null) {
                 Box(
                     Modifier
-                        .size(22.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.White),
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth(fraction.coerceIn(0.02f, 0.98f))
+                        .height(12.dp),
+                    contentAlignment = Alignment.CenterEnd,
                 ) {
                     Box(
                         Modifier
-                            .size(12.dp)
+                            .size(22.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(AqiLevel.of(aqi).color),
-                    )
+                            .background(CardWhite),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(12.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(markerColor),
+                        )
+                    }
                 }
             }
         }
@@ -121,10 +126,11 @@ fun AqiBadge(
     modifier: Modifier = Modifier,
 ) {
     val level = AqiLevel.of(aqi)
+    val levelColor = level.tint()
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(100.dp))
-            .background(level.color.copy(alpha = 0.14f))
+            .background(levelColor.copy(alpha = 0.14f))
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -132,13 +138,13 @@ fun AqiBadge(
             Modifier
                 .size(7.dp)
                 .clip(RoundedCornerShape(50))
-                .background(level.color),
+                .background(levelColor),
         )
         Spacer(Modifier.width(6.dp))
         Text(
             text = level.label,
             style = MaterialTheme.typography.labelLarge,
-            color = level.color,
+            color = levelColor,
             fontWeight = FontWeight.SemiBold,
         )
     }

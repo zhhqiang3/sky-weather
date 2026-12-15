@@ -1,21 +1,71 @@
 package com.hq.skyweather.ui.theme
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
 
-val SkyBlue = Color(0xFF4E8FE8)
+/**
+ * 语义色入口。这些值随主题变化，因此都是 Compose 侧的只读属性：
+ * 在 Composable 里直接写 `Navy`、`PageBackground` 即可，和以前的常量用法完全一致。
+ */
+object SkyTheme {
+    val palette: SkyPalette
+        @Composable @ReadOnlyComposable get() = LocalSkyPalette.current
+
+    val isDark: Boolean
+        @Composable @ReadOnlyComposable get() = LocalSkyPalette.current.isDark
+}
+
+/** 主文字 / 深色主题下为近白 */
+val Navy: Color
+    @Composable @ReadOnlyComposable get() = LocalSkyPalette.current.ink
+
+/** 次级文字 */
+val NavySoft: Color
+    @Composable @ReadOnlyComposable get() = LocalSkyPalette.current.inkSoft
+
+/** 弱化文字（说明、单位、坐标） */
+val Muted: Color
+    @Composable @ReadOnlyComposable get() = LocalSkyPalette.current.muted
+
+/** 页面底色 */
+val PageBackground: Color
+    @Composable @ReadOnlyComposable get() = LocalSkyPalette.current.pageBackground
+
+/** 卡片底色 */
+val CardWhite: Color
+    @Composable @ReadOnlyComposable get() = LocalSkyPalette.current.card
+
+/** 卡片内部再嵌一层的浅底（指标块、输入框） */
+val CardInset: Color
+    @Composable @ReadOnlyComposable get() = LocalSkyPalette.current.cardInset
+
+/** 进度条 / 骨架屏底槽 */
+val Track: Color
+    @Composable @ReadOnlyComposable get() = LocalSkyPalette.current.track
+
+/** 胶囊标签底色 */
+val ChipBackground: Color
+    @Composable @ReadOnlyComposable get() = LocalSkyPalette.current.chip
+
+/** 分割线 / 卡片描边 */
+val Divider: Color
+    @Composable @ReadOnlyComposable get() = LocalSkyPalette.current.divider
+
+/** 强调色（与天空蓝保持一致，深色主题下提亮以保证对比度） */
+val SkyBlue: Color
+    @Composable @ReadOnlyComposable get() = LocalSkyPalette.current.accent
+
+/** 强调色的浅底 */
+val SkyBlueSoft: Color
+    @Composable @ReadOnlyComposable get() = LocalSkyPalette.current.accentSoft
+
+// ---- 以下颜色与主题无关：它们是天气现象与 AQI 的语义色，两套主题共用 ----
+
 val SkyBlueDeep = Color(0xFF2A64B4)
 val SkyBlueLight = Color(0xFF8CC0F5)
 val HeroTop = Color(0xFF4C90E2)
 val HeroBottom = Color(0xFF23609F)
-
-val Navy = Color(0xFF12233F)
-val NavySoft = Color(0xFF3A4B66)
-val Muted = Color(0xFF7C8BA3)
-val PageBackground = Color(0xFFF6F8FB)
-val CardWhite = Color(0xFFFFFFFF)
-val Track = Color(0xFFE8EEF7)
-val ChipBackground = Color(0xFFEDF3FC)
-val Divider = Color(0xFFEDF0F5)
 
 val SunYellow = Color(0xFFFFC043)
 val CloudBlue = Color(0xFF9DB6D4)

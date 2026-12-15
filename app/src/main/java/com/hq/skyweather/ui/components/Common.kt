@@ -18,6 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.hq.skyweather.ui.theme.CardWhite
+import com.hq.skyweather.ui.theme.ChipBackground
 import com.hq.skyweather.ui.theme.Divider
 import com.hq.skyweather.ui.theme.Muted
 import com.hq.skyweather.ui.theme.Navy
@@ -31,7 +33,7 @@ fun SkyCard(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(28.dp),
-        color = Color.White,
+        color = CardWhite,
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
         border = BorderStroke(1.dp, Divider),
@@ -61,7 +63,7 @@ fun SectionHeader(
 fun InfoChip(
     text: String,
     modifier: Modifier = Modifier,
-    background: Color = Color(0xFFEDF3FC),
+    background: Color = ChipBackground,
     contentColor: Color = Navy,
 ) {
     Surface(

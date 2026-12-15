@@ -2,22 +2,28 @@ package com.hq.skyweather
 
 import com.hq.skyweather.data.AqiLevel
 import com.hq.skyweather.data.CachedCity
+import com.hq.skyweather.data.CachedPage
 import com.hq.skyweather.data.CachedSession
 import com.hq.skyweather.data.City
+import com.hq.skyweather.data.CityClock
 import com.hq.skyweather.data.ForecastResponse
 import com.hq.skyweather.data.Region
 import com.hq.skyweather.data.RegionDirectory
 import com.hq.skyweather.data.RegionLevel
 import com.hq.skyweather.data.SearchHistory
+import com.hq.skyweather.data.ThemeMode
 import com.hq.skyweather.data.WeatherKind
 import com.hq.skyweather.data.dto.toWeatherData
 import com.hq.skyweather.data.weatherLabel
 import com.hq.skyweather.data.windDirectionLabel
+import androidx.compose.ui.graphics.Color
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WeatherMappingTest {
@@ -106,12 +112,33 @@ class WeatherMappingTest {
 
     @Test
     fun mapsAqiToLevels() {
+        // 没有数据时必须是「暂无数据」，不能落回「良」
+        assertEquals(AqiLevel.UNKNOWN, AqiLevel.of(null))
+        assertEquals("暂无数据", AqiLevel.of(null).label)
         assertEquals(AqiLevel.GOOD, AqiLevel.of(50))
         assertEquals(AqiLevel.MODERATE, AqiLevel.of(51))
         assertEquals(AqiLevel.LIGHT, AqiLevel.of(150))
         assertEquals(AqiLevel.MEDIUM, AqiLevel.of(151))
         assertEquals(AqiLevel.HEAVY, AqiLevel.of(246))
         assertEquals(AqiLevel.SEVERE, AqiLevel.of(301))
+    }
+
+    @Test
+    fun aqiDarkVariantsAreBrighterThanLightOnes() {
+        // 深色主题的 AQI 色必须比浅色版更亮，否则在深底上对比度不足
+        AqiLevel.entries.forEach { level ->
+            val light = relativeLuminance(level.color)
+            val dark = relativeLuminance(level.darkColor)
+            assertTrue("${level.label}: 深色变体应更亮", dark >= light)
+        }
+    }
+
+    private fun relativeLuminance(color: Color): Double {
+        fun channel(value: Float): Double {
+            val c = value.toDouble()
+            return if (c <= 0.03928) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * channel(color.red) + 0.7152 * channel(color.green) + 0.0722 * channel(color.blue)
     }
 
     @Test
@@ -146,21 +173,57 @@ class WeatherMappingTest {
     }
 
     @Test
-    fun cachedSessionRoundTripsForecast() {
+    fun cachedSessionRoundTripsMultipleCities() {
         val forecast = json.decodeFromString<ForecastResponse>(sample)
         val session = CachedSession(
-            city = CachedCity("深圳", "南山区", 22.5333, 113.9305),
-            usingDeviceLocation = false,
-            isManualCity = true,
-            forecast = forecast,
-            savedAtMs = 1_700_000_000_000L,
+            pages = listOf(
+                CachedPage(
+                    city = CachedCity("深圳", "南山区", 22.5333, 113.9305),
+                    usingDeviceLocation = false,
+                    isManualCity = true,
+                    forecast = forecast,
+                    savedAtMs = 1_700_000_000_000L,
+                ),
+                CachedPage(
+                    city = CachedCity("石家庄", "长安区", 38.04, 114.55),
+                    isManualCity = true,
+                ),
+            ),
+            activeIndex = 1,
         )
         val encoded = json.encodeToString(session)
         val decoded = json.decodeFromString<CachedSession>(encoded)
 
-        assertEquals("深圳", decoded.city.name)
-        assertEquals(true, decoded.isManualCity)
-        assertEquals(0.6, decoded.forecast!!.toWeatherData().current.temperature!!, 0.001)
+        assertEquals(2, decoded.pages.size)
+        assertEquals(1, decoded.activeIndex)
+        assertEquals("石家庄", decoded.pages[1].city.name)
+        assertNull(decoded.pages[1].forecast)
+        assertEquals(0.6, decoded.pages[0].forecast!!.toWeatherData().current.temperature!!, 0.001)
+    }
+
+    @Test
+    fun sameCityIgnoresTinyCoordinateDrift() {
+        val base = City("石家庄", "长安区", 38.0428, 114.5149)
+        assertTrue(SearchHistory.sameCity(base, City("石家庄", "长安区", 38.04281, 114.51491)))
+        assertFalse(SearchHistory.sameCity(base, City("石家庄", "桥西区", 38.0428, 114.5149)))
+        assertFalse(SearchHistory.sameCity(base, City("保定", "竞秀区", 38.87, 115.46)))
+    }
+
+    @Test
+    fun themeModeCyclesAndFallsBackToSystem() {
+        assertEquals(ThemeMode.LIGHT, ThemeMode.SYSTEM.next())
+        assertEquals(ThemeMode.DARK, ThemeMode.LIGHT.next())
+        assertEquals(ThemeMode.SYSTEM, ThemeMode.DARK.next())
+        assertEquals(ThemeMode.SYSTEM, ThemeMode.of(null))
+        assertEquals(ThemeMode.DARK, ThemeMode.of("DARK"))
+    }
+
+    @Test
+    fun cityClockShiftsWithUtcOffset() {
+        // 东八区与 UTC 的「当地现在」应相差 8 小时（允许跨日进位）
+        val utc = CityClock.now(0)
+        val beijing = CityClock.now(8 * 3600)
+        assertEquals(8, java.time.Duration.between(utc, beijing).toHours())
     }
 
     @Test
