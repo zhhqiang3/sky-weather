@@ -9,10 +9,10 @@ import com.hq.skyweather.data.CachedCity
 import com.hq.skyweather.data.CachedPage
 import com.hq.skyweather.data.CachedSession
 import com.hq.skyweather.data.City
+import com.hq.skyweather.data.CityIdentity
 import com.hq.skyweather.data.ForecastResponse
 import com.hq.skyweather.data.Region
 import com.hq.skyweather.data.RegionDirectory
-import com.hq.skyweather.data.SearchHistory
 import com.hq.skyweather.data.ThemeMode
 import com.hq.skyweather.data.WeatherCache
 import com.hq.skyweather.data.WeatherRepository
@@ -20,6 +20,7 @@ import com.hq.skyweather.data.dto.toAirData
 import com.hq.skyweather.data.dto.toWeatherData
 import com.hq.skyweather.location.LocationResolver
 import com.hq.skyweather.location.RegionNames
+import com.hq.skyweather.widget.WidgetBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -48,6 +49,9 @@ class WeatherViewModel(
 
     private var cache: WeatherCache? = null
 
+    /** 应用上下文：写小组件快照、更新桌面时用 */
+    private var appContext: Context? = null
+
     /** 城市 → 进行中的请求任务，按城市取消，互不干扰 */
     private val loadJobs = mutableMapOf<String, Job>()
 
@@ -57,15 +61,29 @@ class WeatherViewModel(
 
     private var started = false
 
-    private fun ensureCache(context: Context): WeatherCache =
-        cache ?: WeatherCache(context.applicationContext).also { cache = it }
+    private fun ensureCache(context: Context): WeatherCache {
+        appContext = context.applicationContext
+        return cache ?: WeatherCache(context.applicationContext).also { cache = it }
+    }
 
-    private fun cityKey(city: City): String =
-        "${city.name}|${city.region.orEmpty()}|${"%.3f".format(city.latitude)}|${"%.3f".format(city.longitude)}"
+    private fun cityKey(city: City): String = CityIdentity.key(city)
+
+    /** 把当前页推给桌面小组件：用户看到的和桌面上显示的必须是同一份数据 */
+    private fun syncWidget() {
+        val context = appContext ?: return
+        val page = _state.value.active
+        WidgetBridge.publish(
+            context = context,
+            city = page.city,
+            weather = page.weather,
+            air = page.air,
+            updatedAtMs = page.updatedAtMs,
+        )
+    }
 
     /**
      * App 启动入口：
-     * 1. 立即恢复所有城市的缓存、当前页与搜索历史；
+     * 1. 立即恢复所有城市的缓存与当前页；
      * 2. 当前页是手动选城的，直接后台刷新该城市；
      * 3. 否则先尝试定位，再更新定位城市。
      */
@@ -86,7 +104,6 @@ class WeatherViewModel(
     }
 
     private fun restoreFromCache(weatherCache: WeatherCache) {
-        val history = weatherCache.loadSearchHistory()
         val session = weatherCache.loadSession()
         val pages = session?.pages.orEmpty().map { cached ->
             val city = cached.city.toCity()
@@ -108,13 +125,10 @@ class WeatherViewModel(
             )
         }
         if (pages.isEmpty()) {
-            _state.update { it.copy(searchHistory = history) }
             return
         }
         val activeIndex = (session?.activeIndex ?: 0).coerceIn(0, pages.lastIndex)
-        _state.update {
-            it.copy(pages = pages, activeIndex = activeIndex, searchHistory = history)
-        }
+        _state.update { it.copy(pages = pages, activeIndex = activeIndex) }
     }
 
     private suspend fun locateAndLoad(context: Context, showLoading: Boolean) {
@@ -143,7 +157,7 @@ class WeatherViewModel(
         val located = City(name, region, location.latitude, location.longitude)
         val pages = _state.value.pages
 
-        val sameCityIndex = pages.indexOfFirst { SearchHistory.sameCity(it.city, located) }
+        val sameCityIndex = pages.indexOfFirst { CityIdentity.sameCity(it.city, located) }
         if (sameCityIndex >= 0) {
             _state.update { state ->
                 state.copy(
@@ -168,7 +182,7 @@ class WeatherViewModel(
         val slotIndex = if (locationIndex >= 0) locationIndex else placeholderIndex
         if (slotIndex >= 0) {
             val previous = pages[slotIndex]
-            val cityChanged = !SearchHistory.sameCity(previous.city, located)
+            val cityChanged = !CityIdentity.sameCity(previous.city, located)
             if (cityChanged) {
                 // 定位城市变了，旧城市的数据与请求都要作废，否则会串数据
                 loadJobs.remove(cityKey(previous.city))?.cancel()
@@ -286,6 +300,7 @@ class WeatherViewModel(
             }
             _state.update { it.copy(refreshing = false) }
             persist()
+            if (success) syncWidget()
         }
     }
 
@@ -339,19 +354,15 @@ class WeatherViewModel(
             load(page.city, showLoading = true)
         }
         persist()
+        syncWidget()
     }
 
-    fun selectCity(city: City, recordHistory: Boolean = true) {
+    fun selectCity(city: City) {
         val current = _state.value
-        val history = if (recordHistory) {
-            SearchHistory.record(current.searchHistory, city).also { cache?.saveSearchHistory(it) }
-        } else {
-            current.searchHistory
-        }
 
-        val existingIndex = current.pages.indexOfFirst { SearchHistory.sameCity(it.city, city) }
+        val existingIndex = current.pages.indexOfFirst { CityIdentity.sameCity(it.city, city) }
         if (existingIndex >= 0) {
-            _state.update { it.copy(activeIndex = existingIndex, searchHistory = history, regionQuery = "") }
+            _state.update { it.copy(activeIndex = existingIndex, regionQuery = "") }
             val page = _state.value.pages[existingIndex]
             load(page.city, showLoading = page.weather == null)
             persist()
@@ -366,7 +377,7 @@ class WeatherViewModel(
         if (onlyPlaceholder) {
             val page = CityPage(city = city, isManualCity = true, loading = true)
             _state.update {
-                it.copy(pages = listOf(page), activeIndex = 0, searchHistory = history, regionQuery = "")
+                it.copy(pages = listOf(page), activeIndex = 0, regionQuery = "")
             }
         } else {
             val newPage = CityPage(city = city, isManualCity = true, loading = true)
@@ -374,7 +385,6 @@ class WeatherViewModel(
                 it.copy(
                     pages = it.pages + newPage,
                     activeIndex = it.pages.size,
-                    searchHistory = history,
                     regionQuery = "",
                 )
             }
@@ -386,7 +396,7 @@ class WeatherViewModel(
     fun removeCity(city: City) {
         val current = _state.value
         if (current.pages.size <= 1) return
-        val index = current.pages.indexOfFirst { SearchHistory.sameCity(it.city, city) }
+        val index = current.pages.indexOfFirst { CityIdentity.sameCity(it.city, city) }
         if (index < 0) return
 
         val key = cityKey(city)
@@ -402,17 +412,7 @@ class WeatherViewModel(
         }
         _state.update { it.copy(pages = pages, activeIndex = activeIndex) }
         persist()
-    }
-
-    fun removeSearchHistory(city: City) {
-        val updated = SearchHistory.remove(_state.value.searchHistory, city)
-        cache?.saveSearchHistory(updated)
-        _state.update { it.copy(searchHistory = updated) }
-    }
-
-    fun clearSearchHistory() {
-        cache?.saveSearchHistory(emptyList())
-        _state.update { it.copy(searchHistory = emptyList()) }
+        syncWidget()
     }
 
     fun locateAgain(context: Context) {
@@ -439,7 +439,7 @@ class WeatherViewModel(
     }
 
     fun selectRegion(region: Region) {
-        selectCity(region.toCity(), recordHistory = true)
+        selectCity(region.toCity())
     }
 
     fun setThemeMode(mode: ThemeMode) {

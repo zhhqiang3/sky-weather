@@ -59,37 +59,9 @@ private data class LegacySession(
 )
 
 /**
- * 纯逻辑的搜索历史管理：按名称 + 归属地去重、最近选择的置顶、至多保留 [MAX_ITEMS] 条。
- */
-object SearchHistory {
-    const val MAX_ITEMS = 16
-
-    fun record(history: List<City>, city: City): List<City> {
-        val key = dedupeKey(city)
-        val filtered = history.filterNot { dedupeKey(it) == key }
-        return (listOf(city) + filtered).take(MAX_ITEMS)
-    }
-
-    fun remove(history: List<City>, city: City): List<City> {
-        val key = dedupeKey(city)
-        return history.filterNot { dedupeKey(it) == key }
-    }
-
-    private fun dedupeKey(city: City): String =
-        "${city.name.trim()}|${city.region?.trim().orEmpty()}"
-
-    /** 城市是否指同一个地点：同名同归属，且坐标几乎重合 */
-    fun sameCity(a: City, b: City): Boolean =
-        a.name.trim() == b.name.trim() &&
-            a.region?.trim().orEmpty() == b.region?.trim().orEmpty() &&
-            kotlin.math.abs(a.latitude - b.latitude) < 0.001 &&
-            kotlin.math.abs(a.longitude - b.longitude) < 0.001
-}
-
-/**
  * 本地持久化缓存：
  * 1. 记录多城市各自的天气与空气质量快照，冷启动时立即展示，避免白屏等待；
- * 2. 持久化当前停留的城市与地区搜索历史（最多 16 条）；
+ * 2. 持久化当前停留的城市；
  * 3. 持久化主题模式。
  */
 class WeatherCache(context: Context) {
@@ -134,21 +106,6 @@ class WeatherCache(context: Context) {
         return migrated
     }
 
-    fun loadSearchHistory(): List<City> {
-        val raw = prefs.getString(KEY_SEARCH_HISTORY, null) ?: return emptyList()
-        return runCatching {
-            json.decodeFromString<List<CachedCity>>(raw)
-                .map { it.toCity() }
-                .take(SearchHistory.MAX_ITEMS)
-        }.getOrDefault(emptyList())
-    }
-
-    fun saveSearchHistory(history: List<City>) {
-        val payload = history.take(SearchHistory.MAX_ITEMS).map(CachedCity::from)
-        val raw = runCatching { json.encodeToString(payload) }.getOrNull() ?: return
-        prefs.edit().putString(KEY_SEARCH_HISTORY, raw).apply()
-    }
-
     fun loadThemeMode(): ThemeMode = ThemeMode.of(prefs.getString(KEY_THEME_MODE, null))
 
     fun saveThemeMode(mode: ThemeMode) {
@@ -159,7 +116,6 @@ class WeatherCache(context: Context) {
         private const val PREFS_NAME = "sky_weather_cache"
         private const val KEY_SESSION_V2 = "session_v2"
         private const val KEY_SESSION_V1 = "last_session_v1"
-        private const val KEY_SEARCH_HISTORY = "search_history_v1"
         private const val KEY_THEME_MODE = "theme_mode"
     }
 }

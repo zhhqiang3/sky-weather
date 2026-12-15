@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">晴空天气</string>
+    <string name="widget_label">晴空天气 · 实况</string>
+    <string name="widget_description">在桌面查看当前城市的气温、天气与空气质量，每 30 分钟自动更新</string>
 </resources>

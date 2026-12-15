@@ -2,6 +2,7 @@ package com.hq.skyweather.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -45,6 +46,7 @@ import com.hq.skyweather.ui.theme.ChipBackground
 import com.hq.skyweather.ui.theme.Muted
 import com.hq.skyweather.ui.theme.PageBackground
 import com.hq.skyweather.ui.theme.SkyBlue
+import com.hq.skyweather.widget.WeatherNotifier
 
 @Composable
 fun SkyWeatherApp(
@@ -56,6 +58,7 @@ fun SkyWeatherApp(
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var permissionRequested by rememberSaveable { mutableStateOf(false) }
+    var notificationRequested by rememberSaveable { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -67,6 +70,11 @@ fun SkyWeatherApp(
         }
     }
 
+    // 通知权限只影响「天气变化提醒」，拒绝了主流程照常可用，所以单独申请、不阻塞
+    val notificationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { }
+
     LaunchedEffect(Unit) {
         viewModel.start(context)
         if (!LocationResolver.hasPermission(context) && !permissionRequested) {
@@ -77,6 +85,13 @@ fun SkyWeatherApp(
                     android.Manifest.permission.ACCESS_COARSE_LOCATION,
                 ),
             )
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !WeatherNotifier.hasPermission(context) &&
+            !notificationRequested
+        ) {
+            notificationRequested = true
+            notificationLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 

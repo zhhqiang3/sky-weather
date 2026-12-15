@@ -44,7 +44,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,9 +65,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hq.skyweather.data.City
+import com.hq.skyweather.data.CityIdentity
 import com.hq.skyweather.data.Region
 import com.hq.skyweather.data.RegionDirectory
-import com.hq.skyweather.data.SearchHistory
 import com.hq.skyweather.ui.WeatherUiState
 import com.hq.skyweather.ui.WeatherViewModel
 import com.hq.skyweather.ui.components.CaptionText
@@ -89,13 +93,19 @@ fun RegionPickerScreen(
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val allRegions = state.regions
+    // 城市标签默认不带删除，避免误触；点「管理」后才出现 ×
+    var managing by rememberSaveable { mutableStateOf(false) }
+
+    // 城市被删到只剩一个时自动退出管理态，否则会停在一个没有 × 的空管理状态
+    LaunchedEffect(state.pages.size) {
+        if (state.pages.size <= 1) managing = false
+    }
 
     LaunchedEffect(Unit) { viewModel.ensureRegions(context) }
 
     val results = remember(allRegions, state.regionQuery) {
         RegionDirectory.search(allRegions, state.regionQuery)
     }
-    val showHistory = state.regionQuery.isBlank() && state.searchHistory.isNotEmpty()
 
     Column(
         modifier = modifier
@@ -177,6 +187,19 @@ fun RegionPickerScreen(
                     Text("我的城市", style = MaterialTheme.typography.titleMedium, color = Navy)
                     Spacer(Modifier.width(6.dp))
                     CaptionText("共 ${state.pages.size} 个 · 左右滑动切换")
+                    Spacer(Modifier.weight(1f))
+                    if (state.pages.size > 1) {
+                        // 与「清空」同一套文字动作样式：管理 / 取消
+                        Text(
+                            text = if (managing) "取消" else "管理",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Muted,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { managing = !managing }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
                 FlowRow(
@@ -186,11 +209,11 @@ fun RegionPickerScreen(
                     state.pages.forEach { page ->
                         MyCityChip(
                             city = page.city,
-                            isActive = SearchHistory.sameCity(page.city, state.active.city),
+                            isActive = CityIdentity.sameCity(page.city, state.active.city),
                             usingDeviceLocation = page.usingDeviceLocation,
-                            canRemove = state.pages.size > 1,
+                            showRemove = managing && state.pages.size > 1,
                             onClick = {
-                                viewModel.selectCity(page.city, recordHistory = false)
+                                viewModel.selectCity(page.city)
                                 onDone()
                             },
                             onRemove = { viewModel.removeCity(page.city) },
@@ -201,54 +224,6 @@ fun RegionPickerScreen(
         }
 
         Spacer(Modifier.height(12.dp))
-
-        if (showHistory) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                color = CardWhite,
-                border = BorderStroke(1.dp, Divider),
-            ) {
-                Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "搜索历史",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Navy,
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        CaptionText("${state.searchHistory.size}/${SearchHistory.MAX_ITEMS}")
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            text = "清空",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Muted,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClick = viewModel::clearSearchHistory)
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        state.searchHistory.forEach { city ->
-                            HistoryChip(
-                                city = city,
-                                onClick = { viewModel.selectCity(city) },
-                                onRemove = { viewModel.removeSearchHistory(city) },
-                            )
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-        }
 
         if (!state.regionsLoaded) {
             Box(
@@ -324,7 +299,7 @@ private fun MyCityChip(
     city: City,
     isActive: Boolean,
     usingDeviceLocation: Boolean,
-    canRemove: Boolean,
+    showRemove: Boolean,
     onClick: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -334,7 +309,12 @@ private fun MyCityChip(
         modifier = Modifier.clickable(onClick = onClick),
     ) {
         Row(
-            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+            modifier = Modifier.padding(
+                start = 12.dp,
+                end = if (showRemove) 4.dp else 12.dp,
+                top = 5.dp,
+                bottom = 5.dp,
+            ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (usingDeviceLocation) {
@@ -352,11 +332,12 @@ private fun MyCityChip(
                 color = if (isActive) SkyBlue else Navy,
                 fontWeight = FontWeight.Medium,
             )
-            if (canRemove) {
+            if (showRemove) {
                 Spacer(Modifier.width(2.dp))
+                // 触控目标 32dp，且只在「管理」态出现，默认态不会误删
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(32.dp)
                         .clip(RoundedCornerShape(50))
                         .clickable(onClick = onRemove),
                     contentAlignment = Alignment.Center,
@@ -368,47 +349,6 @@ private fun MyCityChip(
                         modifier = Modifier.size(13.dp),
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HistoryChip(
-    city: City,
-    onClick: () -> Unit,
-    onRemove: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(100.dp),
-        color = ChipBackground,
-        modifier = Modifier.clickable(onClick = onClick),
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = city.name,
-                style = MaterialTheme.typography.labelMedium,
-                color = Navy,
-                fontWeight = FontWeight.Medium,
-            )
-            Spacer(Modifier.width(2.dp))
-            // 触控目标扩到 32dp，原来 18dp 太容易点不中
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(50))
-                    .clickable(onClick = onRemove),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = "移除 ${city.name}",
-                    tint = Muted,
-                    modifier = Modifier.size(13.dp),
-                )
             }
         }
     }

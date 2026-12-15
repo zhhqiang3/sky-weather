@@ -1,0 +1,94 @@
+package com.hq.skyweather.widget
+
+import android.content.Context
+import android.util.Log
+import androidx.glance.appwidget.updateAll
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import com.hq.skyweather.data.CachedCity
+import com.hq.skyweather.data.CachedPage
+import com.hq.skyweather.data.CachedSession
+import com.hq.skyweather.data.City
+import com.hq.skyweather.data.WeatherCache
+import com.hq.skyweather.data.WeatherRepository
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+
+/**
+ * 定时刷新小组件数据：拉当前城市的天气 + 空气质量，写快照、更新桌面、按需推送变化通知。
+ *
+ * 后台任务与 App 前台用的是同一套接口与领域模型，但各自持有一份缓存：
+ * 后台刷新不依赖 App 是否正在运行，App 打开时也会把最新数据写进同一份快照。
+ */
+class WidgetRefreshWorker(
+    appContext: Context,
+    params: WorkerParameters,
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val cache = WeatherCache(applicationContext)
+        val session = cache.loadSession() ?: return Result.success()
+        val activeIndex = session.activeIndex.coerceIn(0, session.pages.lastIndex.coerceAtLeast(0))
+        val cachedPage = session.pages.getOrNull(activeIndex) ?: return Result.success()
+        val city: City = cachedPage.city.toCity()
+
+        val repository = WeatherRepository()
+        val (weatherResult, airResult) = coroutineScope {
+            val weather = async { runCatching { repository.fetchForecast(city) } }
+            val air = async { runCatching { repository.fetchAirQuality(city) } }
+            weather.await() to air.await()
+        }
+
+        val weatherPair = weatherResult.getOrNull()
+        if (weatherPair == null) {
+            weatherResult.exceptionOrNull()?.let { Log.w(TAG, "后台刷新天气失败", it) }
+            // 没有天气数据时小组件没有可显示的内容，交给 WorkManager 按退避策略重试
+            return if (runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.success()
+        }
+
+        val airPair = airResult.getOrNull()
+        val fetchedAt = System.currentTimeMillis()
+        val store = WidgetStore(applicationContext)
+        val previous = store.snapshot()
+        val snapshot = WidgetSnapshot.from(
+            city = city,
+            weather = weatherPair.first,
+            air = airPair?.first,
+            updatedAtMs = fetchedAt,
+        )
+        store.saveSnapshot(snapshot)
+
+        persistToAppCache(cache, session, activeIndex, cachedPage, weatherPair.second, airPair?.second, fetchedAt)
+
+        SkyWidget().updateAll(applicationContext)
+        WeatherNotifier.notifyIfSignificant(applicationContext, previous, snapshot)
+        return Result.success()
+    }
+
+    /** 顺手把这次结果写回 App 会话缓存，用户随后打开 App 就是刚拉过的数据 */
+    private fun persistToAppCache(
+        cache: WeatherCache,
+        session: CachedSession,
+        activeIndex: Int,
+        cachedPage: CachedPage,
+        forecast: com.hq.skyweather.data.ForecastResponse,
+        airQuality: com.hq.skyweather.data.AirQualityResponse?,
+        fetchedAt: Long,
+    ) {
+        val updatedPages = session.pages.toMutableList().also { pages ->
+            pages[activeIndex] = cachedPage.copy(
+                city = CachedCity.from(cachedPage.city.toCity()),
+                forecast = forecast,
+                airQuality = airQuality ?: cachedPage.airQuality,
+                savedAtMs = fetchedAt,
+            )
+        }
+        cache.saveSession(CachedSession(pages = updatedPages, activeIndex = activeIndex))
+    }
+
+    companion object {
+        const val UNIQUE_WORK_NAME = "sky_widget_refresh"
+        private const val MAX_ATTEMPTS = 3
+        private const val TAG = "WidgetRefresh"
+    }
+}

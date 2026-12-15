@@ -6,21 +6,24 @@ import com.hq.skyweather.data.CachedPage
 import com.hq.skyweather.data.CachedSession
 import com.hq.skyweather.data.City
 import com.hq.skyweather.data.CityClock
+import com.hq.skyweather.data.CityIdentity
 import com.hq.skyweather.data.ForecastResponse
 import com.hq.skyweather.data.Region
 import com.hq.skyweather.data.RegionDirectory
 import com.hq.skyweather.data.RegionLevel
-import com.hq.skyweather.data.SearchHistory
 import com.hq.skyweather.data.ThemeMode
 import com.hq.skyweather.data.WeatherKind
 import com.hq.skyweather.data.dto.toWeatherData
 import com.hq.skyweather.data.weatherLabel
 import com.hq.skyweather.data.windDirectionLabel
+import com.hq.skyweather.widget.WeatherChangeDetector
+import com.hq.skyweather.widget.WidgetSnapshot
 import androidx.compose.ui.graphics.Color
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -151,28 +154,6 @@ class WeatherMappingTest {
     }
 
     @Test
-    fun searchHistoryDeduplicatesAndCapsAt16() {
-        var history = emptyList<City>()
-        for (i in 1..20) {
-            history = SearchHistory.record(history, City("城市$i", "省$i", i.toDouble(), i.toDouble()))
-        }
-        assertEquals(SearchHistory.MAX_ITEMS, history.size)
-        assertEquals("城市20", history.first().name)
-        assertEquals("城市5", history.last().name)
-
-        // 再次选中已在历史中的城市，应置顶且总数不变
-        val existing = City("城市10", "省10", 10.0, 10.0)
-        history = SearchHistory.record(history, existing)
-        assertEquals(SearchHistory.MAX_ITEMS, history.size)
-        assertEquals("城市10", history.first().name)
-
-        // 删除单条
-        history = SearchHistory.remove(history, existing)
-        assertEquals(SearchHistory.MAX_ITEMS - 1, history.size)
-        assertEquals("城市20", history.first().name)
-    }
-
-    @Test
     fun cachedSessionRoundTripsMultipleCities() {
         val forecast = json.decodeFromString<ForecastResponse>(sample)
         val session = CachedSession(
@@ -204,9 +185,18 @@ class WeatherMappingTest {
     @Test
     fun sameCityIgnoresTinyCoordinateDrift() {
         val base = City("石家庄", "长安区", 38.0428, 114.5149)
-        assertTrue(SearchHistory.sameCity(base, City("石家庄", "长安区", 38.04281, 114.51491)))
-        assertFalse(SearchHistory.sameCity(base, City("石家庄", "桥西区", 38.0428, 114.5149)))
-        assertFalse(SearchHistory.sameCity(base, City("保定", "竞秀区", 38.87, 115.46)))
+        assertTrue(CityIdentity.sameCity(base, City("石家庄", "长安区", 38.04281, 114.51491)))
+        assertFalse(CityIdentity.sameCity(base, City("石家庄", "桥西区", 38.0428, 114.5149)))
+        assertFalse(CityIdentity.sameCity(base, City("保定", "竞秀区", 38.87, 115.46)))
+        // 坐标漂移不应改变缓存 / 请求用的 Key，否则同一城市会分裂成两条缓存
+        assertEquals(
+            CityIdentity.key(base),
+            CityIdentity.key(City("石家庄", "长安区", 38.04281, 114.51491)),
+        )
+        assertNotEquals(
+            CityIdentity.key(base),
+            CityIdentity.key(City("石家庄", "桥西区", 38.0428, 114.5149)),
+        )
     }
 
     @Test
@@ -224,6 +214,60 @@ class WeatherMappingTest {
         val utc = CityClock.now(0)
         val beijing = CityClock.now(8 * 3600)
         assertEquals(8, java.time.Duration.between(utc, beijing).toHours())
+    }
+
+    @Test
+    fun changeDetectorOnlyReportsMeaningfulChanges() {
+        val base = WidgetSnapshot(
+            cityName = "深圳",
+            cityRegion = "南山区",
+            temperature = 20,
+            weatherCode = 0,
+            weatherLabel = "晴",
+            aqi = 60,
+            aqiLabel = "良",
+        )
+
+        // 首次拿到数据没有基线，不推送
+        assertNull(WeatherChangeDetector.detect(null, base))
+        // 2℃ 的波动不值得打扰
+        assertNull(WeatherChangeDetector.detect(base, base.copy(temperature = 22)))
+        // 天气现象变化要推
+        val rainy = base.copy(weatherCode = 61, weatherLabel = "小雨")
+        assertEquals(listOf("天气转为小雨"), WeatherChangeDetector.detect(base, rainy)!!.reasons)
+        // 空气质量跨级要推
+        val polluted = base.copy(aqi = 130, aqiLabel = "轻度污染")
+        assertTrue(WeatherChangeDetector.detect(base, polluted)!!.reasons.any { it.contains("空气质量") })
+        // 温度大幅变化要推
+        assertTrue(WeatherChangeDetector.detect(base, base.copy(temperature = 26))!!.reasons.any { it.contains("气温") })
+        // 换城市不算「变化」，否则一次定位切换就会白推一条
+        assertNull(
+            WeatherChangeDetector.detect(
+                base,
+                base.copy(cityName = "北京", cityRegion = "朝阳区", weatherCode = 3, temperature = 30),
+            ),
+        )
+    }
+
+    @Test
+    fun widgetSnapshotFormatsCityTemperatureAndAqi() {
+        val city = City("石家庄", "长安区", 38.04, 114.51)
+        val snapshot = WidgetSnapshot(
+            cityName = city.name,
+            cityRegion = city.region,
+            temperature = -3,
+            high = 4,
+            low = -7,
+            aqi = 156,
+            aqiLabel = "中度污染",
+        )
+        assertEquals("石家庄 · 长安区", snapshot.cityDisplayName)
+        assertEquals("-3°", snapshot.temperatureText)
+        assertEquals("最高 4° · 最低 -7°", snapshot.rangeText)
+        assertEquals("AQI 156 · 中度污染", snapshot.aqiText)
+        // 没有数据时不能显示成 0°，避免给出错误结论
+        assertEquals("--°", WidgetSnapshot().temperatureText)
+        assertEquals("AQI —", WidgetSnapshot().aqiText)
     }
 
     @Test

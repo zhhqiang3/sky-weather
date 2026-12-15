@@ -24,13 +24,18 @@
   - 美国 AQI 标准指数、6 级色彩刻度条与分级健康建议
   - 6 项污染物实时浓度与限值进度条：PM2.5、PM10、O₃、NO₂、SO₂、CO
   - 未来 24 小时 AQI 趋势折线图与逐小时读数，支持下拉刷新
+- **桌面小组件与变化提醒**
+  - Glance 小组件（2×2 起，可拉宽）：城市、实况温度、天气图标、今日高低温、AQI 与更新时间，点按进入 App
+  - WorkManager 每 30 分钟静默刷新，网络可用才跑；失败按指数退避重试，最多 3 次
+  - App 冷启动时若快照超过 30 分钟，立即补刷一次，避免桌面挂着几天前的数据
+  - 显著变化才提醒：天气现象变化、AQI 跨级、气温变化 ≥ 5℃；同一条信息 3 小时内不重复，任意两条通知至少间隔 90 分钟
 - **本地缓存与时效提示**
   - 持久化缓存所有已添加城市的天气与空气质量快照，再次启动即刻展示上次数据并在后台静默更新
   - 缓存数据会明确标注「离线缓存 · x 分钟前更新」，超过时效自动降级为骨架屏重新拉取
   - 城市列表、当前城市、主题模式一并持久化
 - **全国地区选择（离线可用）**
   - APK 内置 `assets/china_regions.json`（3,450 条全国省 / 地级市 / 区县 / 街道镇坐标）
-  - 支持关键词高亮搜索与最近搜索历史（自动去重、最近置顶、至多保留 16 条，支持单条移除与一键清空）
+  - 支持关键词高亮搜索；「我的城市」标签默认只切换城市，点「管理」后才出现删除 ×，避免误触
 - **自动定位（三级兜底）**
   - 先读 30 分钟内的系统缓存位置，再尝试 Google Play Services Fused Location，最后回退到系统 `LocationManager`（各带超时保护）
   - 无 GMS 的国产 ROM 也能定位；未授权或全部失败时回退默认城市（深圳 · 南山区）并明确提示原因
@@ -46,6 +51,15 @@
 - **Hero 天空卡**：白天天空渐变刻意做得比初版更深（晴日 `#1B4E9C → #2A66A8`、多云 `#3B4E66 → #5A7392`），使白色文字在所有停靠点都 ≥ 4.5:1，同时保持「天空是内容锚点」的设计意图；浅色与深色共用同一套渐变。
 - 状态栏 / 导航栏图标颜色通过 `WindowInsetsControllerCompat` 跟随主题切换。
 
+## 小组件与提醒设计说明
+
+天气类 App 打开频率最高的入口是桌面小组件，所以它和主界面共用同一套数据与视觉，但刷新策略分开：
+
+- **数据来源**：`WidgetSnapshot` 只存城市、温度、天气码、高低温、AQI 和更新时间这几个字段（原型为几十 KB 的完整响应，没必要常驻 SharedPreferences）。App 前台刷新成功时由 `WidgetBridge` 写入快照并立即刷新桌面；后台由 `WidgetRefreshWorker` 独立拉取，两者写的是同一份快照。
+- **刷新节奏**：WorkManager 周期任务 30 分钟一次（系统最短 15 分钟，过密只会被系统压制并耗电）；只在有网络时执行，失败按指数退避重试 3 次。App 冷启动时若快照超过 30 分钟会补刷一次，避免用户几天不开 App 后桌面还挂着旧数据。
+- **通知只报「变化」**：每 30 分钟报一次温度会迅速被用户关掉通知权限，因此只在天气现象变化、AQI 跨级、气温变化 ≥ 5℃ 时提醒；同一条信息 3 小时内不重复，任意两条通知至少间隔 90 分钟，通知渠道本身是低优先级。判定逻辑抽成 `WeatherChangeDetector` 便于单测。
+- **权限**：`POST_NOTIFICATIONS` 与定位权限分开申请，拒绝通知不影响任何主流程，只是收不到变化提醒。
+
 ## 技术栈
 
 | 类别 | 选型 |
@@ -57,7 +71,8 @@
 | 网络与序列化 | Retrofit 3.0 · OkHttp 5.5 · `kotlinx.serialization` |
 | 定位服务 | 缓存位置 → Google Play Services Location (`FusedLocationProviderClient`) → Android `LocationManager` 三级兜底 |
 | 主题 | Compose `CompositionLocal` 色板（`SkyPalette`）+ 语义色只读属性，浅/深两套方案共用组件 |
-| 测试 | JUnit 4（DTO 映射、WMO 天气码、AQI 分级与深色变体、风向、缓存往返、城市时钟、主题循环，共 12 例） |
+| 桌面与后台 | Glance 1.2（AppWidget）· WorkManager 2.11（周期刷新 + 一次性补刷）· `NotificationCompat` |
+| 测试 | JUnit 4（DTO 映射、WMO 天气码、AQI 分级与深色变体、风向、缓存往返、城市时钟、主题循环、变化检测、小组件文案，共 13 例） |
 
 ## 项目结构
 
@@ -83,7 +98,7 @@ app/src/main/
     ├── location/
     │   ├── LocationResolver.kt        # 缓存位置 → GMS → LocationManager 三级兜底定位
     │   └── RegionNames.kt             # 经纬度粗略反查主要城市名
-    └── ui/
+    ├── ui/
         ├── SkyWeatherApp.kt           # 根 Composable、HorizontalPager、权限申请与底部导航栏
         ├── WeatherUiState.kt          # 多城市分页状态（CityPage 列表 + 当前页）
         ├── WeatherViewModel.kt        # 定位、刷新、分页、地区筛选与主题切换业务逻辑
@@ -95,6 +110,17 @@ app/src/main/
         │   └── RegionPickerScreen.kt  # 全国地区搜索与「我的城市」管理页
         ├── components/                # 自绘图标、天空背景、预报条、AQI 刻度等通用组件
         └── theme/                     # 浅色/深色色板（Palette.kt）、语义色（Color.kt）、AQI 提亮色（AqiTint.kt）
+
+    └── widget/                          # 桌面小组件与后台刷新
+    ├── SkyWidget.kt                   # Glance 2×2 小组件界面
+    ├── SkyWidgetReceiver.kt           # AppWidget Provider
+    ├── WidgetSnapshot.kt              # 小组件 / 通知共用的当前城市摘要
+    ├── WidgetStore.kt                 # 快照与通知去重状态持久化
+    ├── WidgetBridge.kt                # App 前台数据 → 小组件快照单向同步
+    ├── WidgetRefreshWorker.kt         # 后台拉取 + 写快照 + 刷新桌面 + 按需通知
+    ├── WidgetScheduler.kt             # 30 分钟周期任务 + 启动补刷
+    ├── WeatherChangeDetector.kt       # 「值不值得打扰」判定（可单测）
+    └── WeatherNotifier.kt             # 通知渠道、权限、去重与发送
 ```
 
 ## 本地开发与构建

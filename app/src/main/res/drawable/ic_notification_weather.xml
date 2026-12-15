@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 通知栏小图标必须纯白剪影，系统会做单色处理 -->
+    <path
+        android:pathData="M12,4.2a4.6,4.6 0 1,1 0,9.2a4.6,4.6 0 1,1 0,-9.2z"
+        android:fillColor="#FFFFFF" />
+    <path
+        android:pathData="M7.3,14h9.4a3.6,3.6 0 0,1 0.7,7.1a4.2,4.2 0 0,1 -7.9,1H7.3a4,4 0 0,1 0,-8.1z"
+        android:fillColor="#FFFFFF" />
+</vector>

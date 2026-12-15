@@ -38,7 +38,6 @@ data class WeatherUiState(
     val locating: Boolean = false,
     val refreshing: Boolean = false,
     val locationDenied: Boolean = false,
-    val searchHistory: List<City> = emptyList(),
     val regionQuery: String = "",
     val regions: List<Region> = emptyList(),
     val regionsLoaded: Boolean = false,
