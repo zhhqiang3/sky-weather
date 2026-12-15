@@ -118,14 +118,41 @@ jobs:
           echo "path=${OUT}" >> "$GITHUB_OUTPUT"
           echo "name=$(basename "$OUT")" >> "$GITHUB_OUTPUT"
           ls -lh dist/
-          echo "校验签名："
-          $ANDROID_HOME/build-tools/37.0.0/apksigner verify --print-certs "$OUT" || true
+
+      - name: 补 v1 签名并硬校验
+        id: sign
+        run: |
+          set -euo pipefail
+          OUT="${{ steps.apk.outputs.path }}"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
+          echo "apksigner: $APKSIGNER"
+          # AGP 在 minSdk >= 24 时不会产出 v1（JAR）签名，APK 的 META-INF 里没有 .SF/.RSA，
+          # 只认 v1 的旧系统与部分第三方安装器会报「该安装包未包含任何证书」。
+          # 这里用 apksigner 重签一次，把 v1/v2/v3 全部补齐；app 侧仍保留 v2+v3。
+          "$APKSIGNER" sign \
+            --ks "$HOME/.android/debug.keystore" \
+            --ks-pass pass:android --key-pass pass:android \
+            --ks-key-alias androiddebugkey \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --out dist/signed.apk "$OUT"
+          mv dist/signed.apk "$OUT"
+          # 硬校验：任何一项不满足就让流水线失败，不再用 `|| true` 吞掉
+          "$APKSIGNER" verify --print-certs --verbose "$OUT"
+          if ! unzip -l "$OUT" | grep -Eq 'META-INF/[^/ ]+\.(SF|RSA)'; then
+            echo "::error::APK 缺少 v1 JAR 签名（META-INF 无 .SF/.RSA）"
+            exit 1
+          fi
+          SHA=$(sha256sum "$OUT" | cut -d' ' -f1)
+          echo "sha256=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "APK SHA-256: ${SHA}"
+          ls -lh "$OUT"
 
       - name: 创建 GitHub Release 并上传 APK
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
+          SHA256: ${{ steps.sign.outputs.sha256 }}
         run: |
           set -euo pipefail
           # 正文走临时文件而非环境变量，避免中文在变量传递中被截断
@@ -144,6 +171,9 @@ jobs:
 
           **安装方式**：下载附件中的 APK 直接安装（需允许「安装未知来源应用」）。
           该 APK 使用调试签名，仅供测试分发，不可上架应用市场。
+
+          **SHA-256**：`${SHA256}`
+          下载后可比对校验值，不一致说明文件在传输中被截断或改写，请重新下载。
           EOF
           # tag 已存在则复用，否则创建
           if gh release view "$TAG" >/dev/null 2>&1; then

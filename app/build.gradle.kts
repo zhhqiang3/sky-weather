@@ -35,6 +35,13 @@ android {
             storePassword = "android"
             keyAlias = "androiddebugkey"
             keyPassword = "android"
+            // 签名方案：minSdk 26 时 AGP 只会产出 v2 签名，APK 的 META-INF 里连 .SF/.RSA
+            // 都没有，只认 JAR 签名的旧系统或第三方安装器会报「该安装包未包含任何证书」。
+            // v3 在这里显式打开；v1 实测被 AGP 跳过（minSdk ≥ 24 时强制不签 v1），
+            // 因此 CI 会在打包后再用 apksigner 补一次 v1+v2+v3 签名兜底。
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 

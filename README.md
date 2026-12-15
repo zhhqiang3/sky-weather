@@ -156,8 +156,17 @@ Release 构建默认使用 `~/.android/debug.keystore`（密码 `android`，alia
 1. 推送符合语义化版本格式的 Tag（如 `v1.0.0`），或在 GitHub Actions 页面手动触发 `workflow_dispatch` 并输入版本号（如 `1.0.0`）。
 2. 工作流自动计算 `versionCode = major * 10000 + minor * 100 + patch`，运行单元测试并构建 Release APK。
 3. 构建产物重命名为 `SkyWeather-vX.Y.Z.apk`，自动创建/更新对应的 GitHub Release 并上传附件。
+4. 打包后再用 `apksigner` 补一次 v1+v2+v3 签名并硬校验；Release 正文附带 APK 的 SHA-256 便于比对下载完整性。
 
 > Release 产物采用工作流动态生成的调试签名，仅用于测试分发，不可直接上架应用商店。
+
+关于签名方案：`minSdk` 为 26 时 AGP 只产出 v2 签名（`META-INF` 中没有 `.SF`/`.RSA`），部分只认 JAR 签名的安装器会报「该安装包未包含任何证书」，所以 CI 会在 AGP 签名之后用 `apksigner sign --v1-signing-enabled true` 把 v1 补齐。本地直接 `assembleRelease` 得到的 APK 仍只有 v2+v3，需要交给旧设备安装时同样要补签：
+
+```bash
+apksigner sign --ks ~/.android/debug.keystore --ks-pass pass:android --key-pass pass:android \
+  --ks-key-alias androiddebugkey --v1-signing-enabled true \
+  --out app-signed.apk app/build/outputs/apk/release/app-release.apk
+```
 
 ## 数据来源
 
