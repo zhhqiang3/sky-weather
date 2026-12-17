@@ -26,6 +26,7 @@ class WidgetRefreshWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        Log.i(TAG, "开始后台刷新（attempt=${runAttemptCount}）")
         val cache = WeatherCache(applicationContext)
         val session = cache.loadSession() ?: return Result.success()
         val activeIndex = session.activeIndex.coerceIn(0, session.pages.lastIndex.coerceAtLeast(0))
@@ -49,7 +50,8 @@ class WidgetRefreshWorker(
         val airPair = airResult.getOrNull()
         val fetchedAt = System.currentTimeMillis()
         val store = WidgetStore(applicationContext)
-        val previous = store.snapshot()
+        // 变化检测基线单独存：App 前台刷新会覆盖展示快照，不能拿它当 previous
+        val previous = store.lastObserved() ?: store.snapshot()
         val snapshot = WidgetSnapshot.from(
             city = city,
             weather = weatherPair.first,
@@ -62,6 +64,9 @@ class WidgetRefreshWorker(
 
         SkyWidget().updateAll(applicationContext)
         WeatherNotifier.notifyIfSignificant(applicationContext, previous, snapshot)
+        // 无论这次是否真的发出通知（被节流、无权限或确实无变化），都把基线推进到当前状态
+        store.saveObserved(snapshot)
+        Log.i(TAG, "刷新完成 city=${snapshot.cityDisplayName} temp=${snapshot.temperature} code=${snapshot.weatherCode} aqi=${snapshot.aqi}")
         return Result.success()
     }
 

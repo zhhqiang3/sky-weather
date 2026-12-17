@@ -29,6 +29,22 @@ class WidgetStore(context: Context) {
         prefs.edit().putString(KEY_SNAPSHOT, raw).apply()
     }
 
+    /**
+     * 上次用于「变化检测」的基线快照。
+     *
+     * 不能直接用展示快照当基线：App 前台每次刷新都会覆盖展示快照，
+     * 后台任务再拿它对比时会发现「没有变化」，通知就永远发不出来。
+     */
+    fun lastObserved(): WidgetSnapshot? {
+        val raw = prefs.getString(KEY_LAST_OBSERVED, null) ?: return null
+        return runCatching { json.decodeFromString<WidgetSnapshot>(raw) }.getOrNull()
+    }
+
+    fun saveObserved(snapshot: WidgetSnapshot) {
+        val raw = runCatching { json.encodeToString(snapshot) }.getOrNull() ?: return
+        prefs.edit().putString(KEY_LAST_OBSERVED, raw).apply()
+    }
+
     /** 上次推送的内容指纹：同样的天气 / 空气质量不重复打扰 */
     fun lastNotifiedFingerprint(): String? = prefs.getString(KEY_LAST_FINGERPRINT, null)
 
@@ -44,6 +60,7 @@ class WidgetStore(context: Context) {
     private companion object {
         private const val PREFS_NAME = "sky_widget"
         private const val KEY_SNAPSHOT = "snapshot_v1"
+        private const val KEY_LAST_OBSERVED = "observed_v1"
         private const val KEY_LAST_FINGERPRINT = "notify_fingerprint"
         private const val KEY_LAST_NOTIFIED_AT = "notify_at_ms"
     }

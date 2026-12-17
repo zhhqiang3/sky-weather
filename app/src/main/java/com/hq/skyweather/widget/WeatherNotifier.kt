@@ -20,7 +20,8 @@ import com.hq.skyweather.R
  */
 object WeatherNotifier {
 
-    private const val CHANNEL_ID = "weather_updates"
+    private const val CHANNEL_ID = "weather_updates_v2"
+    private const val LEGACY_CHANNEL_ID = "weather_updates"
     private const val NOTIFICATION_ID = 1001
     private const val TAG = "WeatherNotifier"
 
@@ -34,12 +35,16 @@ object WeatherNotifier {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+        // 旧的 IMPORTANCE_LOW 渠道在部分国产 ROM 上会被折叠成静默通知，
+        // 用户根本看不到横幅/状态栏图标；渠道创建后重要性不可由代码修改，只能换新 ID 重建。
+        manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
         val channel = NotificationChannel(
             CHANNEL_ID,
             "天气变化提醒",
-            NotificationManager.IMPORTANCE_LOW,
+            // DEFAULT 才会弹横幅、响铃；去重规则已经足够严格，不会变成骚扰
+            NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
-            description = "天气现象、空气质量或气温发生变化时提醒"
+            description = "天气现象、空气质量或气温发生变化时提醒；可在系统设置中改为静默"
             setShowBadge(false)
             enableVibration(false)
         }
@@ -111,16 +116,20 @@ object WeatherNotifier {
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(pending)
             .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setOnlyAlertOnce(true)
             .build()
 
         runCatching {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
-        }.onFailure { return false }
+        }.onFailure {
+            Log.w(TAG, "通知发送失败", it)
+            return false
+        }
 
         store.saveNotified(change.fingerprint, now)
+        Log.i(TAG, "已推送通知：${change.summary}")
         return true
     }
 }
