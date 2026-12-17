@@ -149,7 +149,7 @@ app/src/main/
 
 > Windows PowerShell / CMD 下请将 `./gradlew` 替换为 `.\gradlew.bat`。
 
-Release 构建默认使用 `~/.android/debug.keystore`（密码 `android`，alias `androiddebugkey`）进行调试签名。如果本地尚无该密钥文件，可先通过 Android Studio 运行一次或用 `keytool` 生成。
+Release 构建使用固定签名 `~/.android/sky-weather.keystore`（PKCS12，密码 `android`，alias `skyweather`，证书 SHA-256 `3BC071B719A42DA6F01BB11FA96C1CD8107AD19876F47D907207C259D65576F1`）。该文件不进仓库：CI 从 GitHub Secret `SKY_WEATHER_KEYSTORE_BASE64` 还原，本地开发机放同一份即可产出签名一致的包，支持覆盖安装并保留数据。本地缺失该文件时 `assembleRelease` 会失败，向维护者索取或从备份（`D:\code\.tools\signing\sky-weather.keystore`）复制一份。
 
 ## CI 与发版
 
@@ -160,13 +160,13 @@ Release 构建默认使用 `~/.android/debug.keystore`（密码 `android`，alia
 3. 构建产物重命名为 `SkyWeather-vX.Y.Z.apk`，自动创建/更新对应的 GitHub Release 并上传附件。
 4. 打包后再用 `apksigner` 补一次 v1+v2+v3 签名并硬校验；Release 正文附带 APK 的 SHA-256 便于比对下载完整性。
 
-> Release 产物采用工作流动态生成的调试签名，仅用于测试分发，不可直接上架应用商店。
+> Release 产物使用固定签名（证书 SHA-256 见上），仅用于测试分发，不可直接上架应用商店。
 
 关于签名方案：`minSdk` 为 26 时 AGP 只产出 v2 签名（`META-INF` 中没有 `.SF`/`.RSA`），部分只认 JAR 签名的安装器会报「该安装包未包含任何证书」，所以 CI 会在 AGP 签名之后用 `apksigner sign --v1-signing-enabled true` 把 v1 补齐。本地直接 `assembleRelease` 得到的 APK 仍只有 v2+v3，需要交给旧设备安装时同样要补签：
 
 ```bash
-apksigner sign --ks ~/.android/debug.keystore --ks-pass pass:android --key-pass pass:android \
-  --ks-key-alias androiddebugkey --v1-signing-enabled true \
+apksigner sign --ks ~/.android/sky-weather.keystore --ks-pass pass:android --key-pass pass:android \
+  --ks-key-alias skyweather --v1-signing-enabled true \
   --out app-signed.apk app/build/outputs/apk/release/app-release.apk
 ```
 

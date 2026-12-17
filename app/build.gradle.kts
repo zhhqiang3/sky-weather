@@ -27,13 +27,14 @@ android {
     }
 
     signingConfigs {
-        // 发布用的调试签名：仓库内不放任何密钥文件，
-        // CI 上由工作流用 keytool 生成 ~/.android/debug.keystore 后复用，
-        // 避免把真实凭据写进版本库。
+        // 固定发布签名：密钥文件不进仓库（keystore 由 CI 从 GitHub Secret
+        // SKY_WEATHER_KEYSTORE_BASE64 还原到 ~/.android/sky-weather.keystore），
+        // 本地开发机放置同一份文件即可产出签名一致的包，支持覆盖安装保留数据。
+        // 证书 SHA-256：3BC071B719A42DA6F01BB11FA96C1CD8107AD19876F47D907207C259D65576F1
         create("releaseDebug") {
-            storeFile = file(System.getProperty("user.home") + "/.android/debug.keystore")
+            storeFile = file(System.getProperty("user.home") + "/.android/sky-weather.keystore")
             storePassword = "android"
-            keyAlias = "androiddebugkey"
+            keyAlias = "skyweather"
             keyPassword = "android"
             // 签名方案：minSdk 26 时 AGP 只会产出 v2 签名，APK 的 META-INF 里连 .SF/.RSA
             // 都没有，只认 JAR 签名的旧系统或第三方安装器会报「该安装包未包含任何证书」。
