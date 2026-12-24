@@ -92,6 +92,36 @@ jobs:
       - name: 缓存依赖
         run: ./gradlew --no-daemon dependencies --console=plain || true
 
+      - name: 写入和风天气凭据
+        env:
+          QWEATHER_PRIVATE_KEY: ${{ secrets.QWEATHER_PRIVATE_KEY }}
+          QWEATHER_KEY_ID: ${{ secrets.QWEATHER_KEY_ID }}
+          QWEATHER_PROJECT_ID: ${{ secrets.QWEATHER_PROJECT_ID }}
+          QWEATHER_DEVELOPER_ID: ${{ secrets.QWEATHER_DEVELOPER_ID }}
+          QWEATHER_API_HOST: ${{ secrets.QWEATHER_API_HOST }}
+        run: |
+          set -euo pipefail
+          # 正式包必须能用和风天气：任一凭据缺失直接失败，不要静默退化成只有兜底源
+          for name in QWEATHER_PRIVATE_KEY QWEATHER_KEY_ID QWEATHER_PROJECT_ID QWEATHER_DEVELOPER_ID QWEATHER_API_HOST; do
+            if [ -z "${!name}" ]; then
+              echo "::error::缺少 Secret ${name}，正式包必须带和风天气凭据"
+              exit 1
+            fi
+          done
+          # 私钥只落在 runner 的临时目录，不写进仓库工作区
+          KEY_FILE="$RUNNER_TEMP/qweather-ed25519.pem"
+          printf '%s\n' "$QWEATHER_PRIVATE_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          # 与本地 development 完全一致的读取方式：local.properties → BuildConfig
+          {
+            echo "qweather.privateKeyFile=$KEY_FILE"
+            echo "qweather.keyId=$QWEATHER_KEY_ID"
+            echo "qweather.projectId=$QWEATHER_PROJECT_ID"
+            echo "qweather.developerId=$QWEATHER_DEVELOPER_ID"
+            echo "qweather.apiHost=$QWEATHER_API_HOST"
+          } >> local.properties
+          echo "已写入 qweather.* 配置（值不回显）"
+
       - name: 单元测试
         run: ./gradlew --no-daemon :app:testDebugUnitTest --console=plain
 
@@ -101,6 +131,22 @@ jobs:
             -PversionName="${{ steps.version.outputs.version }}" \
             -PversionCode="${{ steps.version.outputs.version_code }}" \
             --console=plain
+
+      - name: 校验和风凭据已注入 BuildConfig
+        run: |
+          set -euo pipefail
+          BUILD_CONFIG=$(find app/build/generated/source/buildConfig/release -name BuildConfig.java | head -1)
+          if [ -z "$BUILD_CONFIG" ]; then
+            echo "::error::未找到生成的 BuildConfig.java"
+            exit 1
+          fi
+          for field in QWEATHER_API_HOST QWEATHER_KEY_ID QWEATHER_PROJECT_ID QWEATHER_DEVELOPER_ID QWEATHER_PRIVATE_KEY; do
+            if grep -q "${field} = \"\"" "$BUILD_CONFIG"; then
+              echo "::error::BuildConfig.${field} 为空，和风凭据没有注入成功"
+              exit 1
+            fi
+          done
+          echo "BuildConfig 已注入和风凭据（API Host / kid / 项目 / 开发者 / 私钥均非空）"
 
       - name: 收集并重命名 APK
         id: apk
@@ -161,9 +207,12 @@ jobs:
           cat > "$RUNNER_TEMP/release-notes.md" <<EOF
           ## 晴空天气 v${VERSION}
 
+          - 数据源升级：天气与空气质量改为以和风天气为主源（JWT / Ed25519 认证），和风请求失败或超时后依次降级到腾讯天气与 Open-Meteo，原有 Open-Meteo 能力完整保留
+          - 空气质量改用中国国标 AQI（cn-mee），与 App 内既有的国标分级、配色与健康建议完全对齐；兜底到 Open-Meteo（只有美国标准）时会在页面上明确标注口径
+          - 单位与口径统一换算：湿度百分比、风速 m/s → km/h、污染物浓度统一为 μg/m³
+          - 按和风天气要求展示署名（含 metadata.attributions），页脚同时标明当前数据来源、时区与 AQI 口径
+          - 缓存结构升级（schema v3）：换源后不再解析旧缓存，仅保留城市列表，首次打开自动重新拉取
           - 签名固定为同一把密钥（证书 SHA-256 3BC071B719A42DA6F01BB11FA96C1CD8107AD19876F47D907207C259D65576F1），自 v1.2.3 起可直接覆盖安装、保留数据
-          - 修复：变化检测基线与展示快照分离，App 内刷新不再把「变化」提前吞掉导致统计不到变化
-          - 修复：通知渠道改为默认重要性（会弹横幅），不再被国产 ROM 折叠成静默通知；旧渠道自动清理
           - 修复：APK 同时带 v1（JAR）/ v2 / v3 三种签名，兼容只认 v1 的安装器
           - 桌面小组件（Glance）：城市、实况温度、天气、今日高低温、AQI 与更新时间，30 分钟自动刷新，点按进入 App
           - 天气变化提醒：仅在天气现象变化、AQI 跨级或气温变化 ≥5℃ 时推送，低打扰、可关闭
