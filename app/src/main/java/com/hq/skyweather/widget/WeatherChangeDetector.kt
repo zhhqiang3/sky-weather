@@ -29,10 +29,7 @@ object WeatherChangeDetector {
 
         val reasons = mutableListOf<String>()
 
-        if (previous.weatherCode != current.weatherCode &&
-            previous.weatherCode != null &&
-            current.weatherCode != null
-        ) {
+        if (previous.sky != current.sky) {
             reasons += "天气转为${current.weatherLabel}"
         }
 
@@ -54,7 +51,7 @@ object WeatherChangeDetector {
 
         val fingerprint = listOf(
             current.cityDisplayName,
-            current.weatherCode ?: -1,
+            current.sky.name,
             currentLevel.name,
             (current.temperature ?: 0) / TEMPERATURE_ALERT_DELTA,
         ).joinToString("|")

@@ -1,5 +1,7 @@
 package com.hq.skyweather.ui
 
+import com.hq.skyweather.data.AirData
+import com.hq.skyweather.data.AqiStandard
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -42,6 +44,9 @@ fun LocalDateTime?.dayPeriodText(): String = when (this?.hour ?: 0) {
 }
 
 fun Int?.aqiText(): String = this?.toString() ?: "—"
+
+/** AQI 口径：主源与腾讯都是国标，Open-Meteo 兜底只有美国标准，必须显式标注 */
+fun AirData?.aqiStandardText(): String = "${(this?.aqiStandard ?: AqiStandard.CN).label} AQI 标准"
 
 /** 把时间戳读成人话：刚刚 / 12 分钟前 / 3 小时前 / 2 天前 */
 fun ageText(timestampMs: Long, nowMs: Long = System.currentTimeMillis()): String {

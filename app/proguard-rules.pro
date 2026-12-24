@@ -34,6 +34,8 @@
 # 保留本项目的 Retrofit 接口及其方法（注解必须一并保留，Retrofit 靠它解析路径）
 -keep,allowobfuscation interface com.hq.skyweather.data.ForecastApi
 -keep,allowobfuscation interface com.hq.skyweather.data.AirQualityApi
+-keep,allowobfuscation interface com.hq.skyweather.data.QWeatherApi
+-keep,allowobfuscation interface com.hq.skyweather.data.TencentWeatherApi
 -keepclassmembers,allowobfuscation interface com.hq.skyweather.data.** {
     @retrofit2.http.* <methods>;
 }
@@ -47,3 +49,7 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# 和风天气 JWT 用 Ed25519 签名（net.i2p.crypto:eddsa）。该库的验签分支引用了
+# JDK 内部类 sun.security.x509.X509Key，Android 上没有也不需要（只走签名），忽略即可
+-dontwarn sun.security.x509.X509Key

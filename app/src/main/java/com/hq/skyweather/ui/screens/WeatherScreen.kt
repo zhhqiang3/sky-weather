@@ -47,13 +47,13 @@ import com.hq.skyweather.data.AqiLevel
 import com.hq.skyweather.data.CityClock
 import com.hq.skyweather.data.ThemeMode
 import com.hq.skyweather.data.WeatherData
-import com.hq.skyweather.data.WeatherKind
-import com.hq.skyweather.data.weatherLabel
+import com.hq.skyweather.data.WeatherSource
 import com.hq.skyweather.data.windDirectionLabel
 import com.hq.skyweather.ui.CityPage
 import com.hq.skyweather.ui.WeatherUiState
 import com.hq.skyweather.ui.WeatherViewModel
 import com.hq.skyweather.ui.ageText
+import com.hq.skyweather.ui.aqiStandardText
 import com.hq.skyweather.ui.components.AqiBadge
 import com.hq.skyweather.ui.components.AqiScale
 import com.hq.skyweather.ui.components.AqiValueBlock
@@ -384,7 +384,7 @@ private fun LocationPin(color: Color) {
 @Composable
 private fun HeroCard(weather: WeatherData, isDay: Boolean, fromCache: Boolean, updatedAtMs: Long) {
     val current = weather.current
-    val kind = WeatherKind.of(current.weatherCode, isDay)
+    val kind = current.sky.kind(isDay)
     val darkInk = skyBackdropStyleOf(kind).useDarkContent
     val primaryInk = if (darkInk) Navy else Color.White
     val secondaryInk = if (darkInk) Navy.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.94f)
@@ -449,7 +449,7 @@ private fun HeroCard(weather: WeatherData, isDay: Boolean, fromCache: Boolean, u
                         )
                     }
                     Text(
-                        text = weatherLabel(current.weatherCode),
+                        text = current.conditionText,
                         style = MaterialTheme.typography.headlineLarge,
                         color = primaryInk,
                     )
@@ -678,10 +678,28 @@ private fun FooterNote(weather: WeatherData?, air: AirData?) {
             .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        CaptionText("数据来源 Open-Meteo · 免费开放气象 API")
+        CaptionText(weatherSourceText(weather))
+        // 和风天气要求原样展示 metadata.attributions 里的全部内容
+        weather?.attributions.orEmpty().forEach { CaptionText(it) }
+        if (air != null && air.source != weather?.source) {
+            CaptionText(airSourceText(air))
+        }
         Spacer(Modifier.height(2.dp))
         if (weather != null) {
-            CaptionText("时区 ${weather.timezone ?: "自动"} · AQI 采用美国标准")
+            val standard = air?.aqiStandardText() ?: "国标 AQI 标准"
+            CaptionText("时区 ${weather.timezone ?: "自动"} · $standard")
         }
     }
+}
+
+private fun weatherSourceText(weather: WeatherData?): String = when (weather?.source) {
+    WeatherSource.QWEATHER -> "天气数据由 和风天气 QWeather 提供"
+    WeatherSource.TENCENT -> "天气数据来自 腾讯天气 · 备用数据源"
+    WeatherSource.OPEN_METEO, null -> "数据来源 Open-Meteo · 免费开放气象 API"
+}
+
+private fun airSourceText(air: AirData): String = when (air.source) {
+    WeatherSource.QWEATHER -> "空气质量由 和风天气 提供"
+    WeatherSource.TENCENT -> "空气质量来自 腾讯天气 · 备用数据源"
+    WeatherSource.OPEN_METEO -> "空气质量来自 Open-Meteo · 美国标准，仅供参考"
 }

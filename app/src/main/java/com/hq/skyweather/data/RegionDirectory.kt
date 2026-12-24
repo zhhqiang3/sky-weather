@@ -31,8 +31,7 @@ data class Region(
     val level: RegionLevel,
     val province: String? = null,
     val city: String? = null,
-) {
-    fun toCity(): City {
+) {    fun toCity(): City {
         // 用省 + 市/区 作为副标题，避免只显示一个「南山区」看不出在哪；
         // 副标题与名称相同时（如省级条目「北京市」）留空，避免显示成「北京市 · 北京市」
         val region = when {
@@ -57,6 +56,13 @@ data class Region(
             kotlin.math.abs(longitude), if (longitude >= 0) "E" else "W",
         )
 }
+
+/** 行政区中文名：腾讯天气网页接口只能按省 / 市 / 区名称查询 */
+data class AdminArea(
+    val province: String,
+    val city: String,
+    val county: String,
+)
 
 @Serializable
 private data class RegionDto(
@@ -106,6 +112,48 @@ object RegionDirectory {
         }
         cache = regions
         return regions
+    }
+
+    /** 启动时预热：腾讯兜底需要这张表做「坐标 → 行政区」映射 */
+    fun warmUp(context: Context) {
+        runCatching { load(context) }
+    }
+
+    /**
+     * 坐标 → 最近的市 / 区县行政区名。
+     *
+     * 表还没加载（冷启动未预热）或距离太远（境外 / 海上）时返回 null，
+     * 调用方直接跳过腾讯这一层，不要让用户等一个注定失败的请求。
+     */
+    fun nearestAdmin(
+        latitude: Double,
+        longitude: Double,
+        maxDistanceKm: Double = 60.0,
+    ): AdminArea? {
+        val regions = cache ?: return null
+        val closest = regions
+            .asSequence()
+            .filter { it.level == RegionLevel.COUNTY || it.level == RegionLevel.CITY }
+            .minByOrNull { haversineKm(it.latitude, it.longitude, latitude, longitude) }
+            ?: return null
+        val distance = haversineKm(closest.latitude, closest.longitude, latitude, longitude)
+        if (distance > maxDistanceKm) return null
+        val province = closest.province ?: return null
+        return AdminArea(
+            province = province,
+            city = closest.city ?: closest.name,
+            county = closest.name,
+        )
+    }
+
+    private fun haversineKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val earthRadiusKm = 6371.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) *
+            Math.sin(dLon / 2) * Math.sin(dLon / 2)
+        return earthRadiusKm * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
     }
 
     /**

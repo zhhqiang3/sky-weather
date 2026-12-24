@@ -12,6 +12,7 @@ coroutines = "1.11.0"
 playServicesLocation = "21.4.0"
 glance = "1.2.0"
 workManager = "2.11.2"
+eddsa = "0.3.0"
 junit = "4.13.2"
 
 [libraries]
@@ -40,6 +41,10 @@ play-services-location = { group = "com.google.android.gms", name = "play-servic
 
 androidx-glance-appwidget = { group = "androidx.glance", name = "glance-appwidget", version.ref = "glance" }
 androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "workManager" }
+
+# 和风天气 JWT 用 Ed25519 签名；Android 13 以下系统没有内置 Ed25519 实现，
+# 这里用一个几十 KB 的纯 Java 实现兜住 minSdk 26
+eddsa = { group = "net.i2p.crypto", name = "eddsa", version.ref = "eddsa" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 

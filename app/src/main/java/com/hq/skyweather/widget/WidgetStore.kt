@@ -59,8 +59,9 @@ class WidgetStore(context: Context) {
 
     private companion object {
         private const val PREFS_NAME = "sky_widget"
-        private const val KEY_SNAPSHOT = "snapshot_v1"
-        private const val KEY_LAST_OBSERVED = "observed_v1"
+        // 快照结构随数据源一起改过（天气码 → 现象族），键名一并升版，避免旧快照被误读
+        private const val KEY_SNAPSHOT = "snapshot_v2"
+        private const val KEY_LAST_OBSERVED = "observed_v2"
         private const val KEY_LAST_FINGERPRINT = "notify_fingerprint"
         private const val KEY_LAST_NOTIFIED_AT = "notify_at_ms"
     }

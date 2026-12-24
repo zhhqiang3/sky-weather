@@ -4,20 +4,18 @@ import android.content.Context
 import android.location.Location
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.hq.skyweather.data.AirQualityResponse
+import com.hq.skyweather.data.AirPayload
 import com.hq.skyweather.data.CachedCity
 import com.hq.skyweather.data.CachedPage
 import com.hq.skyweather.data.CachedSession
 import com.hq.skyweather.data.City
 import com.hq.skyweather.data.CityIdentity
-import com.hq.skyweather.data.ForecastResponse
+import com.hq.skyweather.data.ForecastPayload
 import com.hq.skyweather.data.Region
 import com.hq.skyweather.data.RegionDirectory
 import com.hq.skyweather.data.ThemeMode
 import com.hq.skyweather.data.WeatherCache
 import com.hq.skyweather.data.WeatherRepository
-import com.hq.skyweather.data.dto.toAirData
-import com.hq.skyweather.data.dto.toWeatherData
 import com.hq.skyweather.location.LocationResolver
 import com.hq.skyweather.location.RegionNames
 import com.hq.skyweather.widget.WidgetBridge
@@ -56,8 +54,8 @@ class WeatherViewModel(
     private val loadJobs = mutableMapOf<String, Job>()
 
     /** 城市 → 原始接口响应，用于写入缓存时免去反向映射 */
-    private val rawForecast = mutableMapOf<String, ForecastResponse>()
-    private val rawAir = mutableMapOf<String, AirQualityResponse>()
+    private val rawForecast = mutableMapOf<String, ForecastPayload>()
+    private val rawAir = mutableMapOf<String, AirPayload>()
 
     private var started = false
 

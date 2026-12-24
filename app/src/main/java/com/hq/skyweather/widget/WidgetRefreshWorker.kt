@@ -5,10 +5,12 @@ import android.util.Log
 import androidx.glance.appwidget.updateAll
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.hq.skyweather.data.AirPayload
 import com.hq.skyweather.data.CachedCity
 import com.hq.skyweather.data.CachedPage
 import com.hq.skyweather.data.CachedSession
 import com.hq.skyweather.data.City
+import com.hq.skyweather.data.ForecastPayload
 import com.hq.skyweather.data.WeatherCache
 import com.hq.skyweather.data.WeatherRepository
 import kotlinx.coroutines.async
@@ -66,7 +68,7 @@ class WidgetRefreshWorker(
         WeatherNotifier.notifyIfSignificant(applicationContext, previous, snapshot)
         // 无论这次是否真的发出通知（被节流、无权限或确实无变化），都把基线推进到当前状态
         store.saveObserved(snapshot)
-        Log.i(TAG, "刷新完成 city=${snapshot.cityDisplayName} temp=${snapshot.temperature} code=${snapshot.weatherCode} aqi=${snapshot.aqi}")
+        Log.i(TAG, "刷新完成 city=${snapshot.cityDisplayName} temp=${snapshot.temperature} sky=${snapshot.sky} aqi=${snapshot.aqi}")
         return Result.success()
     }
 
@@ -76,8 +78,8 @@ class WidgetRefreshWorker(
         session: CachedSession,
         activeIndex: Int,
         cachedPage: CachedPage,
-        forecast: com.hq.skyweather.data.ForecastResponse,
-        airQuality: com.hq.skyweather.data.AirQualityResponse?,
+        forecast: ForecastPayload,
+        airQuality: AirPayload?,
         fetchedAt: Long,
     ) {
         val updatedPages = session.pages.toMutableList().also { pages ->

@@ -2,12 +2,16 @@ package com.hq.skyweather.data.dto
 
 import com.hq.skyweather.data.AirData
 import com.hq.skyweather.data.AirQualityResponse
+import com.hq.skyweather.data.AqiStandard
 import com.hq.skyweather.data.CurrentSnapshot
 import com.hq.skyweather.data.DailyPoint
 import com.hq.skyweather.data.ForecastResponse
 import com.hq.skyweather.data.HourlyAqi
 import com.hq.skyweather.data.HourlyPoint
+import com.hq.skyweather.data.SkyCondition
 import com.hq.skyweather.data.WeatherData
+import com.hq.skyweather.data.WeatherSource
+import com.hq.skyweather.data.weatherLabel
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -33,7 +37,8 @@ fun ForecastResponse.toWeatherData(): WeatherData {
         pressure = currentBlock?.surfacePressure,
         visibility = currentBlock?.visibility,
         precipitation = currentBlock?.precipitation,
-        weatherCode = currentBlock?.weatherCode,
+        sky = SkyCondition.ofWmo(currentBlock?.weatherCode),
+        conditionText = weatherLabel(currentBlock?.weatherCode),
         isDay = currentBlock?.isDay != 0,
     )
 
@@ -43,7 +48,7 @@ fun ForecastResponse.toWeatherData(): WeatherData {
             HourlyPoint(
                 time = parseDateTime(time),
                 temperature = block.temperature.getOrNull(index),
-                weatherCode = block.weatherCode.getOrNull(index),
+                sky = SkyCondition.ofWmo(block.weatherCode.getOrNull(index)),
                 precipitationProbability = block.precipitationProbability.getOrNull(index),
             )
         }
@@ -54,7 +59,7 @@ fun ForecastResponse.toWeatherData(): WeatherData {
         block.time.mapIndexed { index, time ->
             DailyPoint(
                 date = parseDate(time),
-                weatherCode = block.weatherCode.getOrNull(index),
+                sky = SkyCondition.ofWmo(block.weatherCode.getOrNull(index)),
                 maxTemperature = block.temperatureMax.getOrNull(index),
                 minTemperature = block.temperatureMin.getOrNull(index),
                 sunrise = parseDateTime(block.sunrise.getOrNull(index))?.toLocalTime(),
@@ -71,6 +76,7 @@ fun ForecastResponse.toWeatherData(): WeatherData {
         daily = dailyPoints,
         timezone = timezone,
         utcOffsetSeconds = utc_offset_seconds,
+        source = WeatherSource.OPEN_METEO,
     )
 }
 
@@ -96,5 +102,8 @@ fun AirQualityResponse.toAirData(): AirData {
             }
         }.orEmpty(),
         utcOffsetSeconds = utc_offset_seconds,
+        source = WeatherSource.OPEN_METEO,
+        // 兜底源只有美国 AQI，UI 会明确标注口径，不能当国标看
+        aqiStandard = AqiStandard.US,
     )
 }

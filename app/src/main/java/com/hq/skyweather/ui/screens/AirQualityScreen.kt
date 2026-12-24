@@ -44,6 +44,7 @@ import com.hq.skyweather.data.AqiLevel
 import com.hq.skyweather.data.CityClock
 import com.hq.skyweather.data.HourlyAqi
 import com.hq.skyweather.ui.CityPage
+import com.hq.skyweather.ui.aqiStandardText
 import com.hq.skyweather.ui.aqiText
 import com.hq.skyweather.ui.components.AqiBadge
 import com.hq.skyweather.ui.components.AqiScale
@@ -98,7 +99,7 @@ fun AirQualityScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("空气质量", style = MaterialTheme.typography.headlineMedium, color = Navy)
-                    CaptionText("${page.city.displayName} · 美国 AQI 标准")
+                    CaptionText("${page.city.displayName} · ${air.aqiStandardText()}")
                 }
                 AqiBadge(aqi = air?.aqi)
             }

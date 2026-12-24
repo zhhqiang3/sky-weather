@@ -1,7 +1,58 @@
+import java.util.Base64
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+}
+
+/**
+ * 和风天气凭据只从 local.properties（已被 .gitignore 忽略）读取：
+ *   qweather.privateKeyFile=D:/path/to/ed25519-private.pem
+ *   qweather.keyId=...
+ *   qweather.projectId=...
+ *   qweather.developerId=...
+ *   qweather.apiHost=...
+ * 读不到就让 BuildConfig 里留空，App 自动只走 Open-Meteo 兜底源。
+ */
+val qweatherProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+
+fun qweatherProp(key: String): String = qweatherProps.getProperty(key)?.trim().orEmpty()
+
+fun buildConfigString(value: String): String =
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+fun ByteArray.indexOfSlice(slice: ByteArray): Int {
+    if (slice.isEmpty() || size < slice.size) return -1
+    outer@ for (start in 0..(size - slice.size)) {
+        for (offset in slice.indices) if (this[start + offset] != slice[offset]) continue@outer
+        return start
+    }
+    return -1
+}
+
+/** 从 PKCS#8 PEM 里取出 Ed25519 的 32 字节种子（Base64），私钥本身不进任何源码文件 */
+fun readEd25519Seed(): String {
+    val rawPath = qweatherProp("qweather.privateKeyFile")
+    if (rawPath.isEmpty()) return ""
+    val pem = rootProject.file(rawPath).takeIf { it.exists() }
+        ?: file(rawPath).takeIf { it.exists() }
+        ?: return ""
+    val body = pem.readText()
+        .lineSequence()
+        .filterNot { it.startsWith("-----") }
+        .joinToString("")
+    val der = runCatching { Base64.getMimeDecoder().decode(body) }.getOrNull() ?: return ""
+    // PKCS#8 结构：... 04 22 04 20 <32 字节私钥> ...
+    val marker = byteArrayOf(0x04, 0x22, 0x04, 0x20)
+    val start = der.indexOfSlice(marker)
+    if (start < 0 || der.size < start + marker.size + 32) return ""
+    return Base64.getEncoder()
+        .encodeToString(der.copyOfRange(start + marker.size, start + marker.size + 32))
 }
 
 android {
@@ -20,10 +71,17 @@ android {
         targetSdk {
             version = release(37)
         }
-        // 版本号由 CI 从 tag 注入（-PversionName=v1.0.0 -PversionCode=1），
-        // 本地开发保持默认值 1.0.0
-        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
-        versionName = (project.findProperty("versionName") as String?) ?: "1.0.0"
+        // 版本号由 CI 从 tag 注入（-PversionName=1.2.4 -PversionCode=10204），
+        // 默认值跟随最近一次发布的 tag，保证本地直接构建也拿到递增的版本号
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 10204
+        versionName = (project.findProperty("versionName") as String?) ?: "1.2.4"
+
+        // 和风天气凭据：只来自 local.properties，仓库里不出现任何明文
+        buildConfigField("String", "QWEATHER_API_HOST", buildConfigString(qweatherProp("qweather.apiHost")))
+        buildConfigField("String", "QWEATHER_KEY_ID", buildConfigString(qweatherProp("qweather.keyId")))
+        buildConfigField("String", "QWEATHER_PROJECT_ID", buildConfigString(qweatherProp("qweather.projectId")))
+        buildConfigField("String", "QWEATHER_DEVELOPER_ID", buildConfigString(qweatherProp("qweather.developerId")))
+        buildConfigField("String", "QWEATHER_PRIVATE_KEY", buildConfigString(readEd25519Seed()))
     }
 
     signingConfigs {
@@ -104,6 +162,7 @@ dependencies {
     implementation(libs.retrofit.kotlinx.serialization)
     implementation(libs.okhttp)
     implementation(libs.okhttp.logging)
+    implementation(libs.eddsa)
 
     implementation(libs.play.services.location)
     implementation(libs.androidx.glance.appwidget)

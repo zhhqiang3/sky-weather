@@ -1,6 +1,6 @@
 # 晴空天气 (SkyWeather)
 
-一款基于 Jetpack Compose 构建的轻量 Android 天气与空气质量应用。应用接入免费开放的 [Open-Meteo](https://open-meteo.com/) 气象接口，无需 API Key；内置全国省市区县离线坐标库，支持离线检索城市并实时查看天气与空气质量。
+一款基于 Jetpack Compose 构建的轻量 Android 天气与空气质量应用。天气数据以 [和风天气](https://www.qweather.com/) 为主源（JWT / Ed25519 认证），失败时依次降级到腾讯天气网页接口与免费开放的 [Open-Meteo](https://open-meteo.com/)；内置全国省市区县离线坐标库，支持离线检索城市并实时查看天气与空气质量。
 
 ## 功能特性
 
@@ -21,7 +21,7 @@
   - AQI 分级色在深色下使用提亮变体，保证重污染紫、严重污染棕仍然清晰可辨
   - 状态栏 / 导航栏图标明暗随主题切换
 - **空气质量（AQI）**
-  - 美国 AQI 标准指数、6 级色彩刻度条与分级健康建议
+  - 中国国标 AQI（和风 `cn-mee`）、6 级色彩刻度条与分级健康建议；兜底源只有美国标准时会在页面上明确标注口径
   - 6 项污染物实时浓度与限值进度条：PM2.5、PM10、O₃、NO₂、SO₂、CO
   - 未来 24 小时 AQI 趋势折线图与逐小时读数，支持下拉刷新
 - **桌面小组件与变化提醒**
@@ -74,7 +74,7 @@
 | 定位服务 | 缓存位置 → Google Play Services Location (`FusedLocationProviderClient`) → Android `LocationManager` 三级兜底 |
 | 主题 | Compose `CompositionLocal` 色板（`SkyPalette`）+ 语义色只读属性，浅/深两套方案共用组件 |
 | 桌面与后台 | Glance 1.2（AppWidget）· WorkManager 2.11（周期刷新 + 一次性补刷）· `NotificationCompat` |
-| 测试 | JUnit 4（DTO 映射、WMO 天气码、AQI 分级与深色变体、风向、缓存往返、城市时钟、主题循环、变化检测、小组件文案，共 13 例） |
+| 测试 | JUnit 4（和风 / 腾讯 / Open-Meteo 三源 DTO 映射与单位换算、天气现象族映射、Ed25519 签名、AQI 分级与深色变体、风向、缓存往返与 v2/v1 迁移、城市时钟、主题循环、变化检测、小组件文案，共 23 例） |
 
 ## 项目结构
 
@@ -87,13 +87,19 @@ app/src/main/
     ├── MainActivity.kt                # Edge-to-Edge 入口 Activity
     ├── SkyWeatherApp.kt               # Application 类
     ├── data/
-    │   ├── WeatherApi.kt              # Open-Meteo Forecast / AirQuality Retrofit 定义
-    │   ├── ApiModels.kt               # 接口响应序列化模型（含 utc_offset_seconds）
+    │   ├── WeatherApi.kt              # 和风天气 / 腾讯天气 / Open-Meteo 三套 Retrofit 定义与客户端
+    │   ├── QWeatherAuth.kt            # 和风 JWT（Ed25519）签名与 token 缓存
+    │   ├── QWeatherModels.kt          # 和风 v1 接口响应模型
+    │   ├── TencentWeatherModels.kt    # 腾讯天气网页接口响应模型
+    │   ├── ApiModels.kt               # Open-Meteo 接口响应序列化模型（含 utc_offset_seconds）
+    │   ├── WeatherPayload.kt          # 缓存用的原始响应容器（记录命中的数据源）
     │   ├── DomainModels.kt            # 领域模型（WeatherData / AirData / City）
-    │   ├── dto/Mappers.kt             # DTO → 领域模型转换（含日出日落本地时间解析）
-    │   ├── WeatherRepository.kt       # 数据仓库
-    │   ├── WeatherCache.kt            # 多城市会话缓存（schema v2，含 v1 迁移）、搜索历史与主题模式
-    │   ├── WeatherCodes.kt            # WMO 天气码、AQI 分级与风向映射
+    │   ├── dto/Mappers.kt             # Open-Meteo DTO → 领域模型转换
+    │   ├── dto/QWeatherMappers.kt     # 和风 DTO → 领域模型（单位换算、cn-mee 选取）
+    │   ├── dto/TencentMappers.kt      # 腾讯 DTO → 领域模型
+    │   ├── WeatherRepository.kt       # 三级数据源降级与缓存写入
+    │   ├── WeatherCache.kt            # 多城市会话缓存（schema v3，含 v2/v1 城市列表迁移）
+    │   ├── WeatherCodes.kt            # 天气现象族、AQI 分级与风向映射
     │   ├── CityClock.kt               # 按城市 utc_offset 计算「当地现在 / 当地今天」
     │   ├── ThemeMode.kt               # 系统 / 浅色 / 深色 三态主题偏好
     │   └── RegionDirectory.kt         # 离线地区加载、检索与排序
@@ -134,6 +140,20 @@ app/src/main/
 - 如需指定本机 JDK 路径，请在用户级 `~/.gradle/gradle.properties` 中设置 `org.gradle.java.home`（仓库内 `gradle.properties` 不硬编码本机路径）
 - 仓库在 `settings.gradle.kts` 中已默认配置阿里云 Maven 镜像优先、官方仓库兜底
 
+### 和风天气凭据（可选）
+
+主源凭据不写进仓库，只放在已被 `.gitignore` 忽略的 `local.properties`，构建时转成 `BuildConfig` 字段；缺失时 App 自动只走兜底源：
+
+```properties
+qweather.privateKeyFile=D:/path/to/ed25519-private.pem
+qweather.keyId=你的凭据ID
+qweather.projectId=你的项目ID
+qweather.developerId=你的开发者ID
+qweather.apiHost=你的API Host
+```
+
+私钥是 OpenSSL 生成的 Ed25519 PKCS#8 PEM（`openssl genpkey -algorithm ED25519`），放在仓库之外；构建脚本只从中取出 32 字节种子，不会把 PEM 复制进仓库。
+
 ### 常用命令
 
 ```bash
@@ -172,5 +192,5 @@ apksigner sign --ks ~/.android/sky-weather.keystore --ks-pass pass:android --key
 
 ## 数据来源
 
-- 天气预报与空气质量数据由 [Open-Meteo](https://open-meteo.com/) 提供（免费开放气象 API，AQI 采用美国标准）。
+- 天气预报与空气质量数据由 [和风天气](https://www.qweather.com/) 提供，接口失败时依次降级到腾讯天气与 [Open-Meteo](https://open-meteo.com/)；腾讯与 Open-Meteo 只作兜底，Open-Meteo 的 AQI 为美国标准并在界面上标注。
 - 全国省市区县坐标数据打包于 `app/src/main/assets/china_regions.json`。

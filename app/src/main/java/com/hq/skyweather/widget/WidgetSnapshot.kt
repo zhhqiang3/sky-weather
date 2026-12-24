@@ -3,9 +3,9 @@ package com.hq.skyweather.widget
 import com.hq.skyweather.data.AirData
 import com.hq.skyweather.data.AqiLevel
 import com.hq.skyweather.data.City
+import com.hq.skyweather.data.SkyCondition
 import com.hq.skyweather.data.WeatherData
 import com.hq.skyweather.data.WeatherKind
-import com.hq.skyweather.data.weatherLabel
 import kotlinx.serialization.Serializable
 import kotlin.math.roundToInt
 
@@ -20,7 +20,7 @@ data class WidgetSnapshot(
     val cityName: String = "",
     val cityRegion: String? = null,
     val temperature: Int? = null,
-    val weatherCode: Int? = null,
+    val sky: SkyCondition = SkyCondition.CLOUDY,
     val weatherLabel: String = "—",
     val isDay: Boolean = true,
     val high: Int? = null,
@@ -47,7 +47,7 @@ data class WidgetSnapshot(
     val aqiText: String
         get() = aqi?.let { "AQI $it${if (aqiLabel.isNotBlank()) " · $aqiLabel" else ""}" } ?: "AQI —"
 
-    fun kind(): WeatherKind = WeatherKind.of(weatherCode, isDay)
+    fun kind(): WeatherKind = sky.kind(isDay)
 
     companion object {
         fun from(
@@ -63,8 +63,8 @@ data class WidgetSnapshot(
                 cityName = city.name,
                 cityRegion = city.region,
                 temperature = current?.temperature?.roundToInt(),
-                weatherCode = current?.weatherCode,
-                weatherLabel = weatherLabel(current?.weatherCode),
+                sky = current?.sky ?: SkyCondition.CLOUDY,
+                weatherLabel = current?.conditionText ?: "—",
                 isDay = current?.isDay ?: true,
                 high = today?.maxTemperature?.roundToInt(),
                 low = today?.minTemperature?.roundToInt(),

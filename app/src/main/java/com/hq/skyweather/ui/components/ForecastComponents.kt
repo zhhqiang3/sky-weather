@@ -36,9 +36,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hq.skyweather.data.DailyPoint
 import com.hq.skyweather.data.HourlyPoint
+import com.hq.skyweather.data.SkyCondition
 import com.hq.skyweather.data.WeatherKind
-import com.hq.skyweather.data.weatherLabel
-import com.hq.skyweather.data.weatherShortLabel
+import com.hq.skyweather.data.defaultLabel
 import com.hq.skyweather.ui.hourText
 import com.hq.skyweather.ui.shortDateText
 import com.hq.skyweather.ui.temperatureText
@@ -81,7 +81,7 @@ fun HourlyStrip(
             HourlyColumn(
                 label = if (current) "现在" else point.time.hourText() + ":00",
                 temperature = point.temperature,
-                weatherCode = point.weatherCode,
+                sky = point.sky,
                 probability = point.precipitationProbability,
                 isDay = hourIsDay,
                 highlight = current,
@@ -94,7 +94,7 @@ fun HourlyStrip(
 private fun HourlyColumn(
     label: String,
     temperature: Double?,
-    weatherCode: Int?,
+    sky: SkyCondition,
     probability: Int?,
     isDay: Boolean,
     highlight: Boolean,
@@ -116,7 +116,7 @@ private fun HourlyColumn(
         )
         Spacer(Modifier.height(10.dp))
         WeatherIcon(
-            kind = WeatherKind.of(weatherCode, isDay),
+            kind = sky.kind(isDay),
             modifier = Modifier.size(28.dp),
         )
         Spacer(Modifier.height(10.dp))
@@ -220,12 +220,12 @@ private fun DailyRow(day: DailyPoint, globalMin: Double, globalMax: Double, toda
             verticalAlignment = Alignment.CenterVertically,
         ) {
             WeatherIcon(
-                kind = WeatherKind.of(day.weatherCode, isDay = true),
+                kind = day.sky.kind(isDay = true),
                 modifier = Modifier.size(24.dp),
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                text = weatherShortLabel(day.weatherCode),
+                text = day.sky.defaultLabel(),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Navy.copy(alpha = 0.85f),
                 maxLines = 1,

@@ -1,18 +1,33 @@
 package com.hq.skyweather
 
 import com.hq.skyweather.data.AqiLevel
+import com.hq.skyweather.data.AqiStandard
 import com.hq.skyweather.data.CachedCity
 import com.hq.skyweather.data.CachedPage
 import com.hq.skyweather.data.CachedSession
 import com.hq.skyweather.data.City
 import com.hq.skyweather.data.CityClock
 import com.hq.skyweather.data.CityIdentity
+import com.hq.skyweather.data.ForecastPayload
 import com.hq.skyweather.data.ForecastResponse
+import com.hq.skyweather.data.QWeatherAir
+import com.hq.skyweather.data.QWeatherAirForecast
+import com.hq.skyweather.data.QWeatherAirHourly
+import com.hq.skyweather.data.QWeatherAuth
+import com.hq.skyweather.data.QWeatherCurrent
+import com.hq.skyweather.data.QWeatherDaily
+import com.hq.skyweather.data.QWeatherForecast
+import com.hq.skyweather.data.QWeatherHourly
 import com.hq.skyweather.data.Region
 import com.hq.skyweather.data.RegionDirectory
 import com.hq.skyweather.data.RegionLevel
+import com.hq.skyweather.data.SkyCondition
+import com.hq.skyweather.data.TencentWeatherResponse
 import com.hq.skyweather.data.ThemeMode
+import com.hq.skyweather.data.WeatherCache
 import com.hq.skyweather.data.WeatherKind
+import com.hq.skyweather.data.WeatherSource
+import com.hq.skyweather.data.dto.toAirData
 import com.hq.skyweather.data.dto.toWeatherData
 import com.hq.skyweather.data.weatherLabel
 import com.hq.skyweather.data.windDirectionLabel
@@ -21,6 +36,7 @@ import com.hq.skyweather.widget.WidgetSnapshot
 import androidx.compose.ui.graphics.Color
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -70,6 +86,61 @@ class WeatherMappingTest {
     }
     """.trimIndent()
 
+    // ---- 和风天气真实响应（2026-12-23 实测深圳） ----
+
+    private val qweatherCurrent = """
+    {
+      "metadata": {"tag": "66350e", "attributions": ["https://developer.qweather.com/attribution.html"]},
+      "validTime": "2026-12-23T11:15+08:00",
+      "condition": {"text": "晴", "code": "100"},
+      "temperature": {"value": 19.7, "unit": "°C"},
+      "feelsLike": {"value": 18.06, "unit": "°C"},
+      "humidity": 0.68,
+      "wind": {"direction": {"degree": 79, "compass": "ene"}, "speed": {"value": 4.41, "unit": "m/s"}, "scale": 3},
+      "precipitation": {"amount": {"value": 0, "unit": "mm"}, "intensity": {"value": 0, "unit": "mm/h"}, "type": "none"},
+      "pressure": {"value": 1022.02, "unit": "hPa"},
+      "visibility": {"value": 30030, "unit": "m"},
+      "cloudCover": 0.07,
+      "uvIndex": 4
+    }
+    """.trimIndent()
+
+    private val qweatherHourly = """
+    {
+      "metadata": {"attributions": ["https://developer.qweather.com/attribution.html"]},
+      "hours": [
+        {
+          "forecastTime": "2026-12-23T12:00+08:00",
+          "condition": {"text": "晴", "code": "100"},
+          "temperature": {"value": 19.11, "unit": "°C"},
+          "humidity": 0.74,
+          "precipitation": {"amount": {"value": 0, "unit": "mm"}, "type": "none", "probability": 0.12}
+        }
+      ]
+    }
+    """.trimIndent()
+
+    private val qweatherDaily = """
+    {
+      "metadata": {"attributions": ["https://developer.qweather.com/attribution.html"]},
+      "days": [
+        {
+          "forecastStartTime": "2026-12-23T00:00+08:00",
+          "forecastEndTime": "2026-12-24T00:00+08:00",
+          "astro": {"sunrise": "2026-12-23T07:00+08:00", "sunset": "2026-12-23T17:45+08:00"},
+          "temperatureMax": {"value": 19.39, "unit": "°C"},
+          "temperatureMin": {"value": 14.58, "unit": "°C"},
+          "uvIndexMax": 5,
+          "daytime": {
+            "condition": {"text": "少云", "code": "102"},
+            "precipitation": {"amount": {"value": 0, "unit": "mm"}, "probability": 0.18}
+          },
+          "nighttime": {"condition": {"text": "晴间多云", "code": "103"}}
+        }
+      ]
+    }
+    """.trimIndent()
+
     @Test
     fun parsesRealSnapshotValues() {
         val weather = json.decodeFromString<ForecastResponse>(sample).toWeatherData()
@@ -78,18 +149,22 @@ class WeatherMappingTest {
         assertEquals(0.6, weather.current.temperature!!, 0.001)
         assertEquals(-2.6, weather.current.apparentTemperature!!, 0.001)
         assertEquals(63, weather.current.humidity)
-        assertEquals(1, weather.current.weatherCode)
+        assertEquals(SkyCondition.PARTLY_CLOUDY, weather.current.sky)
+        assertEquals("晴间多云", weather.current.conditionText)
         assertEquals(true, weather.current.isDay)
         assertEquals(1026.2, weather.current.pressure!!, 0.001)
         assertNotNull(weather.current.updatedAt)
+        assertEquals(WeatherSource.OPEN_METEO, weather.source)
 
         assertEquals(2, weather.hourly.size)
         assertEquals(-0.5, weather.hourly[1].temperature!!, 0.001)
         assertEquals(12, weather.hourly[1].precipitationProbability)
+        assertEquals(SkyCondition.PARTLY_CLOUDY, weather.hourly[1].sky)
 
         assertEquals(2, weather.daily.size)
         assertEquals(-4.5, weather.daily.first().minTemperature!!, 0.001)
         assertEquals(11, weather.daily.first().date!!.dayOfMonth)
+        assertEquals(SkyCondition.CLOUDY, weather.daily.first().sky)
     }
 
     @Test
@@ -101,17 +176,251 @@ class WeatherMappingTest {
     }
 
     @Test
-    fun mapsWmoCodesToChineseLabels() {
+    fun qweatherConvertsUnitsAndOffsets() {
+        val forecast = QWeatherForecast(
+            current = json.decodeFromString<QWeatherCurrent>(qweatherCurrent),
+            hourly = json.decodeFromString<QWeatherHourly>(qweatherHourly),
+            daily = json.decodeFromString<QWeatherDaily>(qweatherDaily),
+        )
+        val weather = forecast.toWeatherData()!!
+
+        assertEquals(WeatherSource.QWEATHER, weather.source)
+        assertEquals(SkyCondition.CLEAR, weather.current.sky)
+        assertEquals("晴", weather.current.conditionText)
+        assertTrue(weather.current.isDay)
+        // 湿度 0.68 → 68%
+        assertEquals(68, weather.current.humidity)
+        // 风速 4.41 m/s → 15.876 km/h
+        assertEquals(15.876, weather.current.windSpeed!!, 0.001)
+        assertEquals(79.0, weather.current.windDirection!!, 0.001)
+        assertEquals(1022.02, weather.current.pressure!!, 0.001)
+        assertEquals(30030.0, weather.current.visibility!!, 0.001)
+        // 带偏移的时间按城市本地时间解析，偏移量用于推算「城市当地的现在」
+        assertEquals(28800, weather.utcOffsetSeconds)
+        assertEquals("UTC+08:00", weather.timezone)
+        assertEquals(11, weather.current.updatedAt!!.hour)
+        assertEquals(15, weather.current.updatedAt!!.minute)
+
+        assertEquals(1, weather.hourly.size)
+        assertEquals(19.11, weather.hourly[0].temperature!!, 0.001)
+        // 降水概率 0.12 → 12%
+        assertEquals(12, weather.hourly[0].precipitationProbability)
+
+        val today = weather.daily.first()
+        assertEquals(23, today.date!!.dayOfMonth)
+        assertEquals(SkyCondition.PARTLY_CLOUDY, today.sky)
+        assertEquals(19.39, today.maxTemperature!!, 0.001)
+        assertEquals(14.58, today.minTemperature!!, 0.001)
+        assertEquals(7, today.sunrise!!.hour)
+        assertEquals(45, today.sunset!!.minute)
+        assertEquals(5.0, today.uvIndex!!, 0.001)
+        assertEquals(18, today.precipitationProbability)
+
+        // 和风要求原样展示署名
+        assertTrue(weather.attributions.contains("https://developer.qweather.com/attribution.html"))
+    }
+
+    @Test
+    fun qweatherNightCodeMarksNight() {
+        val night = qweatherCurrent.replace("\"code\": \"100\"", "\"code\": \"150\"")
+        val current = json.decodeFromString<QWeatherCurrent>(night)
+        val weather = QWeatherForecast(current = current).toWeatherData()!!
+        assertFalse(weather.current.isDay)
+        assertEquals(SkyCondition.CLEAR, weather.current.sky)
+        assertEquals(WeatherKind.CLEAR_NIGHT, weather.current.sky.kind(weather.current.isDay))
+    }
+
+    @Test
+    fun qweatherAirUsesChinaStandardAndConvertsConcentration() {
+        val air = json.decodeFromString<QWeatherAir>(
+            """
+            {
+              "metadata": {"attributions": ["https://developer.qweather.com/attribution.html"]},
+              "indexes": [
+                {"code": "cn-mee", "name": "AQI (CN)", "aqi": 41, "level": "1", "category": "优"}
+              ],
+              "pollutants": [
+                {"code": "pm2p5", "concentration": {"value": 25.0, "unit": "μg/m³"}},
+                {"code": "pm10", "concentration": {"value": 41.0, "unit": "μg/m³"}},
+                {"code": "no2", "concentration": {"value": 36.0, "unit": "μg/m³"}},
+                {"code": "o3", "concentration": {"value": 25.0, "unit": "μg/m³"}},
+                {"code": "so2", "concentration": {"value": 6.0, "unit": "μg/m³"}},
+                {"code": "co", "concentration": {"value": 0.9, "unit": "mg/m³"}}
+              ]
+            }
+            """.trimIndent(),
+        )
+        val hourly = json.decodeFromString<QWeatherAirHourly>(
+            """
+            {"hours": [
+              {"forecastTime": "2026-12-23T12:00+08:00", "indexes": [{"code": "cn-mee", "aqi": 71}], "pollutants": []}
+            ]}
+            """.trimIndent(),
+        )
+        val data = QWeatherAirForecast(current = air, hourly = hourly).toAirData()!!
+
+        assertEquals(AqiStandard.CN, data.aqiStandard)
+        assertEquals(WeatherSource.QWEATHER, data.source)
+        assertEquals(41, data.aqi)
+        assertEquals(25.0, data.pm25!!, 0.001)
+        // CO 0.9 mg/m³ → 900 μg/m³
+        assertEquals(900.0, data.carbonMonoxide!!, 0.001)
+        assertEquals(1, data.hourly.size)
+        assertEquals(71, data.hourly[0].aqi)
+        assertEquals(28800, data.utcOffsetSeconds)
+    }
+
+    @Test
+    fun qweatherGasConcentrationsConvertFromPpbAndPpm() {
+        val air = json.decodeFromString<QWeatherAir>(
+            """
+            {
+              "indexes": [{"code": "us-epa", "aqi": 46}],
+              "pollutants": [
+                {"code": "no2", "concentration": {"value": 6.77, "unit": "ppb"}},
+                {"code": "o3", "concentration": {"value": 20.0, "unit": "ppb"}},
+                {"code": "co", "concentration": {"value": 0.25, "unit": "ppm"}}
+              ]
+            }
+            """.trimIndent(),
+        )
+        val data = QWeatherAirForecast(current = air).toAirData()!!
+
+        // 境外没有 cn-mee，退回本地 AQI 时必须标注美国标准
+        assertEquals(AqiStandard.US, data.aqiStandard)
+        assertEquals(12.728, data.nitrogenDioxide!!, 0.01)
+        assertEquals(39.26, data.ozone!!, 0.01)
+        assertEquals(286.25, data.carbonMonoxide!!, 0.01)
+    }
+
+    @Test
+    fun tencentFallbackKeepsAvailableFields() {
+        val raw = json.decodeFromString<TencentWeatherResponse>(
+            """
+            {
+              "status": 200,
+              "data": {
+                "observe": {
+                  "degree": "21", "humidity": "64", "precipitation": "0", "pressure": "1014",
+                  "update_time": "202612231130", "weather": "晴", "weather_code": "00",
+                  "wind_direction_name": "东北风",
+                  "weather_pag": "https://mat1.gtimg.com/qqcdn/xw/tianqi/pag/baitian/beijing/00.pag"
+                },
+                "forecast_1h": {
+                  "0": {"degree": "18", "update_time": "20261223120000", "weather": "多云", "weather_code": "01"},
+                  "1": {"degree": "20", "update_time": "20261223130000", "weather": "多云", "weather_code": "01"}
+                },
+                "forecast_24h": {
+                  "0": {"time": "2026-12-22", "day_weather_code": "02", "min_degree": "12", "max_degree": "18", "aqi": 30},
+                  "1": {"time": "2026-12-23", "day_weather_code": "07", "min_degree": "15", "max_degree": "22", "aqi": 46},
+                  "2": {"time": "2026-12-24", "day_weather_code": "01", "min_degree": "16", "max_degree": "20", "aqi": 43}
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+        val weather = raw.toWeatherData()!!
+
+        assertEquals(WeatherSource.TENCENT, weather.source)
+        assertEquals(21.0, weather.current.temperature!!, 0.001)
+        assertEquals(64, weather.current.humidity)
+        assertEquals(1014.0, weather.current.pressure!!, 0.001)
+        assertEquals(45.0, weather.current.windDirection!!, 0.001)
+        assertEquals(SkyCondition.CLEAR, weather.current.sky)
+        assertEquals("晴", weather.current.conditionText)
+        assertTrue(weather.current.isDay)
+        assertEquals(8 * 3600, weather.utcOffsetSeconds)
+
+        assertEquals(2, weather.hourly.size)
+        assertEquals(20.0, weather.hourly[1].temperature!!, 0.001)
+
+        // 昨天的数据要被过滤掉
+        assertEquals(2, weather.daily.size)
+        assertEquals(23, weather.daily[0].date!!.dayOfMonth)
+        assertEquals(SkyCondition.RAIN, weather.daily[0].sky)
+
+        val air = raw.toAirData()!!
+        assertEquals(46, air.aqi)
+        assertEquals(AqiStandard.CN, air.aqiStandard)
+        assertEquals(WeatherSource.TENCENT, air.source)
+    }
+
+    @Test
+    fun mapsWeatherCodesToChineseLabels() {
         assertEquals("晴", weatherLabel(0))
         assertEquals("多云", weatherLabel(2))
         assertEquals("阴", weatherLabel(3))
         assertEquals("中雨", weatherLabel(63))
         assertEquals("雷阵雨", weatherLabel(95))
         assertEquals("未知", weatherLabel(404))
-        assertEquals(WeatherKind.RAIN, WeatherKind.of(61, isDay = true))
-        assertEquals(WeatherKind.CLEAR_NIGHT, WeatherKind.of(0, isDay = false))
-        assertEquals(WeatherKind.THUNDER, WeatherKind.of(99))
+        assertEquals(WeatherKind.RAIN, SkyCondition.ofWmo(61).kind(isDay = true))
+        assertEquals(WeatherKind.CLEAR_NIGHT, SkyCondition.ofWmo(0).kind(isDay = false))
+        assertEquals(WeatherKind.THUNDER, SkyCondition.ofWmo(99).kind(isDay = true))
     }
+
+    @Test
+    fun mapsQWeatherConditionCodesToSkyConditions() {
+        assertEquals(SkyCondition.CLEAR, SkyCondition.ofQWeather("100"))
+        assertEquals(SkyCondition.CLEAR, SkyCondition.ofQWeather("150"))
+        assertEquals(SkyCondition.PARTLY_CLOUDY, SkyCondition.ofQWeather("102"))
+        assertEquals(SkyCondition.CLOUDY, SkyCondition.ofQWeather("104"))
+        assertEquals(SkyCondition.RAIN, SkyCondition.ofQWeather("305"))
+        assertEquals(SkyCondition.HEAVY_RAIN, SkyCondition.ofQWeather("307"))
+        assertEquals(SkyCondition.THUNDER, SkyCondition.ofQWeather("302"))
+        assertEquals(SkyCondition.SNOW, SkyCondition.ofQWeather("400"))
+        assertEquals(SkyCondition.FOG, SkyCondition.ofQWeather("501"))
+        assertEquals(SkyCondition.DRIZZLE, SkyCondition.ofQWeather("309"))
+        // 未知 / 缺省不能崩，按阴天兜底
+        assertEquals(SkyCondition.CLOUDY, SkyCondition.ofQWeather(null))
+        assertEquals(SkyCondition.CLOUDY, SkyCondition.ofQWeather("999"))
+    }
+
+    @Test
+    fun mapsTencentConditionCodes() {
+        assertEquals(SkyCondition.CLEAR, SkyCondition.ofTencent("00"))
+        assertEquals(SkyCondition.PARTLY_CLOUDY, SkyCondition.ofTencent("01"))
+        assertEquals(SkyCondition.RAIN, SkyCondition.ofTencent("07"))
+        assertEquals(SkyCondition.HEAVY_RAIN, SkyCondition.ofTencent("09"))
+        assertEquals(SkyCondition.THUNDER, SkyCondition.ofTencent("04"))
+        assertEquals(SkyCondition.SNOW, SkyCondition.ofTencent("14"))
+        assertEquals(SkyCondition.FOG, SkyCondition.ofTencent("18"))
+    }
+
+    @Test
+    fun signsEd25519LikeRfc8032TestVector() {
+        // RFC 8032 §7.1 TEST 1：空消息 + 官方私钥 → 官方签名
+        val seed = hex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+        val expected = hex(
+            "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc" +
+                "61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
+        )
+        assertArrayEquals(expected, QWeatherAuth.signMessage(seed, ByteArray(0)))
+    }
+
+    @Test
+    fun buildsJwtWithKidAndClaims() {
+        val seed = ByteArray(32) { it.toByte() }
+        val token = QWeatherAuth.sign(
+            seed = seed,
+            keyId = "KID1",
+            developerId = "QDEV",
+            projectId = "PROJ",
+            issuedAtSeconds = 100,
+            expiresAtSeconds = 1000,
+        )
+        val parts = token.split(".")
+        assertEquals(3, parts.size)
+        val header = String(java.util.Base64.getUrlDecoder().decode(parts[0]))
+        val payload = String(java.util.Base64.getUrlDecoder().decode(parts[1]))
+        assertEquals("""{"alg":"EdDSA","kid":"KID1"}""", header)
+        assertTrue(payload.contains(""""iss":"QDEV""""))
+        assertTrue(payload.contains(""""sub":"PROJ""""))
+        assertTrue(payload.contains(""""iat":100"""))
+        assertTrue(payload.contains(""""exp":1000"""))
+    }
+
+    private fun hex(value: String): ByteArray =
+        value.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
     @Test
     fun mapsAqiToLevels() {
@@ -162,7 +471,7 @@ class WeatherMappingTest {
                     city = CachedCity("深圳", "南山区", 22.5333, 113.9305),
                     usingDeviceLocation = false,
                     isManualCity = true,
-                    forecast = forecast,
+                    forecast = ForecastPayload(WeatherSource.OPEN_METEO, openMeteo = forecast),
                     savedAtMs = 1_700_000_000_000L,
                 ),
                 CachedPage(
@@ -179,7 +488,55 @@ class WeatherMappingTest {
         assertEquals(1, decoded.activeIndex)
         assertEquals("石家庄", decoded.pages[1].city.name)
         assertNull(decoded.pages[1].forecast)
-        assertEquals(0.6, decoded.pages[0].forecast!!.toWeatherData().current.temperature!!, 0.001)
+        assertEquals(0.6, decoded.pages[0].forecast!!.toWeatherData()!!.current.temperature!!, 0.001)
+        assertEquals(WeatherSource.OPEN_METEO, decoded.pages[0].forecast!!.source)
+    }
+
+    @Test
+    fun cacheMigrationKeepsCitiesAndDropsOldRawData() {
+        val legacyV2 = """
+        {
+          "pages": [
+            {
+              "city": {"name": "深圳", "region": "南山区", "latitude": 22.5333, "longitude": 113.9305},
+              "usingDeviceLocation": true,
+              "isManualCity": false,
+              "forecast": {"latitude": 22.5, "longitude": 113.9, "timezone": "Asia/Shanghai", "current": {"temperature_2m": 20.0}},
+              "airQuality": {"latitude": 22.5, "current": {"us_aqi": 40}},
+              "savedAtMs": 1700000000000
+            },
+            {
+              "city": {"name": "石家庄", "region": "长安区", "latitude": 38.04, "longitude": 114.55},
+              "isManualCity": true
+            }
+          ],
+          "activeIndex": 1
+        }
+        """.trimIndent()
+
+        val migrated = WeatherCache.migrateV2(json, legacyV2)!!
+        assertEquals(2, migrated.pages.size)
+        assertEquals(1, migrated.activeIndex)
+        assertEquals("深圳", migrated.pages[0].city.name)
+        assertTrue(migrated.pages[0].usingDeviceLocation)
+        // 旧源（Open-Meteo）的原始 DTO 已不兼容，迁移时丢弃，等下一次联网刷新
+        assertNull(migrated.pages[0].forecast)
+        assertNull(migrated.pages[0].airQuality)
+
+        val legacyV1 = """
+        {
+          "city": {"name": "成都", "region": "锦江区", "latitude": 30.57, "longitude": 104.06},
+          "isManualCity": true,
+          "forecast": {"latitude": 30.5}
+        }
+        """.trimIndent()
+        val migratedV1 = WeatherCache.migrateV1(json, legacyV1)!!
+        assertEquals(1, migratedV1.pages.size)
+        assertEquals("成都", migratedV1.pages[0].city.name)
+        assertNull(migratedV1.pages[0].forecast)
+
+        assertNull(WeatherCache.migrateV2(json, null))
+        assertNull(WeatherCache.migrateV2(json, "{}"))
     }
 
     @Test
@@ -222,7 +579,7 @@ class WeatherMappingTest {
             cityName = "深圳",
             cityRegion = "南山区",
             temperature = 20,
-            weatherCode = 0,
+            sky = SkyCondition.CLEAR,
             weatherLabel = "晴",
             aqi = 60,
             aqiLabel = "良",
@@ -233,7 +590,7 @@ class WeatherMappingTest {
         // 2℃ 的波动不值得打扰
         assertNull(WeatherChangeDetector.detect(base, base.copy(temperature = 22)))
         // 天气现象变化要推
-        val rainy = base.copy(weatherCode = 61, weatherLabel = "小雨")
+        val rainy = base.copy(sky = SkyCondition.RAIN, weatherLabel = "小雨")
         assertEquals(listOf("天气转为小雨"), WeatherChangeDetector.detect(base, rainy)!!.reasons)
         // 空气质量跨级要推
         val polluted = base.copy(aqi = 130, aqiLabel = "轻度污染")
@@ -244,7 +601,12 @@ class WeatherMappingTest {
         assertNull(
             WeatherChangeDetector.detect(
                 base,
-                base.copy(cityName = "北京", cityRegion = "朝阳区", weatherCode = 3, temperature = 30),
+                base.copy(
+                    cityName = "北京",
+                    cityRegion = "朝阳区",
+                    sky = SkyCondition.CLOUDY,
+                    temperature = 30,
+                ),
             ),
         )
     }
