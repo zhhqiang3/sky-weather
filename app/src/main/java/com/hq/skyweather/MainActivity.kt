@@ -43,10 +43,7 @@ class MainActivity : ComponentActivity() {
             }
 
             SkyWeatherTheme(darkTheme = darkTheme) {
-                SkyWeatherApp(
-                    viewModel = weatherViewModel,
-                    darkTheme = darkTheme,
-                )
+                SkyWeatherApp(viewModel = weatherViewModel)
             }
         }
     }

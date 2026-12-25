@@ -118,12 +118,46 @@ class WeatherCache(context: Context) {
         prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
     }
 
+    /** 天气提醒总开关：关闭后打开 App 的实况简报与后台变化提醒都不再推送 */
+    fun loadNotifyEnabled(): Boolean = prefs.getBoolean(KEY_NOTIFY_ENABLED, true)
+
+    fun saveNotifyEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_NOTIFY_ENABLED, enabled).apply()
+    }
+
+    /** 后台自动刷新间隔（小时）：0 = 关闭（默认）；可选 1 / 3 / 5 / 12 / 24 */
+    fun loadBackgroundRefreshHours(): Int =
+        normalizeBackgroundRefreshHours(prefs.getInt(KEY_BACKGROUND_REFRESH_HOURS, 0))
+
+    fun saveBackgroundRefreshHours(hours: Int) {
+        prefs.edit().putInt(KEY_BACKGROUND_REFRESH_HOURS, normalizeBackgroundRefreshHours(hours)).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "sky_weather_cache"
         private const val KEY_SESSION_V3 = "session_v3"
         private const val KEY_SESSION_V2 = "session_v2"
         private const val KEY_SESSION_V1 = "last_session_v1"
         private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_NOTIFY_ENABLED = "notify_enabled"
+        private const val KEY_BACKGROUND_REFRESH_HOURS = "background_refresh_hours"
+
+        /** 后台自动刷新可选间隔（小时），0 表示默认关闭 */
+        val BACKGROUND_REFRESH_OPTIONS: List<Int> = listOf(0, 1, 3, 5, 12, 24)
+
+        /** 非法值（旧版本 / 脏数据）一律回落到 0 = 关闭 */
+        fun normalizeBackgroundRefreshHours(hours: Int): Int =
+            if (hours in BACKGROUND_REFRESH_OPTIONS) hours else 0
+
+        /** 设置页入口行右侧的状态文案 */
+        fun backgroundRefreshLabel(hours: Int): String {
+            val normalized = normalizeBackgroundRefreshHours(hours)
+            return if (normalized == 0) "已关闭" else "每 $normalized 小时"
+        }
+
+        /** 设置弹窗里每个选项的标题 */
+        fun backgroundRefreshOptionLabel(hours: Int): String =
+            if (normalizeBackgroundRefreshHours(hours) == 0) "关闭" else "每 $hours 小时"
 
         /** 2.x → 3.x：保留多城市列表，丢弃已无法解析的 Open-Meteo 原始响应 */
         internal fun migrateV2(json: Json, raw: String?): CachedSession? {

@@ -4,7 +4,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.os.Build
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -40,6 +39,7 @@ import com.hq.skyweather.location.LocationResolver
 import com.hq.skyweather.ui.components.WeatherIcon
 import com.hq.skyweather.ui.screens.AirQualityScreen
 import com.hq.skyweather.ui.screens.RegionPickerScreen
+import com.hq.skyweather.ui.screens.SettingsScreen
 import com.hq.skyweather.ui.screens.WeatherScreen
 import com.hq.skyweather.ui.theme.CardWhite
 import com.hq.skyweather.ui.theme.ChipBackground
@@ -51,11 +51,11 @@ import com.hq.skyweather.widget.WeatherNotifier
 @Composable
 fun SkyWeatherApp(
     viewModel: WeatherViewModel = viewModel(),
-    darkTheme: Boolean = isSystemInDarkTheme(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var showSearch by rememberSaveable { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var permissionRequested by rememberSaveable { mutableStateOf(false) }
     var notificationRequested by rememberSaveable { mutableStateOf(false) }
@@ -93,6 +93,19 @@ fun SkyWeatherApp(
             notificationRequested = true
             notificationLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    if (showSettings) {
+        SettingsScreen(
+            state = state,
+            viewModel = viewModel,
+            onBack = { showSettings = false },
+            onManageCities = {
+                showSettings = false
+                showSearch = true
+            },
+        )
+        return
     }
 
     if (showSearch) {
@@ -150,8 +163,8 @@ fun SkyWeatherApp(
                 0 -> WeatherPager(
                     state = state,
                     viewModel = viewModel,
-                    darkTheme = darkTheme,
                     onOpenSearch = { showSearch = true },
+                    onOpenSettings = { showSettings = true },
                 )
                 else -> AirQualityScreen(
                     page = state.active,
@@ -168,8 +181,8 @@ fun SkyWeatherApp(
 private fun WeatherPager(
     state: WeatherUiState,
     viewModel: WeatherViewModel,
-    darkTheme: Boolean,
     onOpenSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val pagerState = rememberPagerState(
         initialPage = state.activeIndex.coerceIn(0, (state.pages.size - 1).coerceAtLeast(0)),
@@ -196,8 +209,8 @@ private fun WeatherPager(
             page = page,
             pageIndex = index,
             viewModel = viewModel,
-            darkTheme = darkTheme,
             onOpenSearch = onOpenSearch,
+            onOpenSettings = onOpenSettings,
         )
     }
 }

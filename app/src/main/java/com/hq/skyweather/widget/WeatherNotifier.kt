@@ -14,6 +14,15 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.hq.skyweather.MainActivity
 import com.hq.skyweather.R
+import com.hq.skyweather.data.AirData
+import com.hq.skyweather.data.City
+import com.hq.skyweather.data.CityIdentity
+import com.hq.skyweather.data.ObservationStore
+import com.hq.skyweather.data.WeatherBriefing
+import com.hq.skyweather.data.WeatherCache
+import com.hq.skyweather.data.WeatherData
+import com.hq.skyweather.data.windDirectionLabel
+import kotlin.math.roundToInt
 
 /**
  * 天气变化通知：低打扰设计——单独的低优先级渠道、显著变化才推送、同一内容 3 小时内不重复。
@@ -22,7 +31,10 @@ object WeatherNotifier {
 
     private const val CHANNEL_ID = "weather_updates_v2"
     private const val LEGACY_CHANNEL_ID = "weather_updates"
+    /** 后台「天气显著变化」提醒 */
     private const val NOTIFICATION_ID = 1001
+    /** 打开 App 后的「近 12 小时天气简报」，与变化提醒分开，互不覆盖 */
+    private const val BRIEFING_NOTIFICATION_ID = 1002
     private const val TAG = "WeatherNotifier"
 
     /** 任意两条通知之间至少间隔 90 分钟，避免早晚高峰连推 */
@@ -67,6 +79,10 @@ object WeatherNotifier {
         previous: WidgetSnapshot?,
         current: WidgetSnapshot,
     ): Boolean {
+        if (!WeatherCache(context).loadNotifyEnabled()) {
+            Log.i(TAG, "跳过通知：设置里已关闭天气提醒")
+            return false
+        }
         val change = WeatherChangeDetector.detect(previous, current) ?: return false
         if (!hasPermission(context)) {
             Log.i(TAG, "跳过通知：没有通知权限")
@@ -131,5 +147,83 @@ object WeatherNotifier {
         store.saveNotified(change.fingerprint, now)
         Log.i(TAG, "已推送通知：${change.summary}")
         return true
+    }
+
+    /**
+     * 打开 App 后的天气简报：推送「当前实况（基本信息）+ 近 12 小时天气变化」。
+     *
+     * 与后台变化提醒不同，这条是用户主动打开 App 触发的，不做 90 分钟节流；
+     * 但仍尊重设置里的「天气提醒」总开关与系统通知权限。
+     * 观测历史由调用方（ViewModel / 后台任务）负责记录，这里只读取基线并发送。
+     */
+    fun notifyAppOpenBriefing(
+        context: Context,
+        city: City,
+        weather: WeatherData,
+        air: AirData?,
+        updatedAtMs: Long,
+    ): Boolean {
+        if (!WeatherCache(context).loadNotifyEnabled()) {
+            Log.i(TAG, "跳过打开简报：设置里已关闭天气提醒")
+            return false
+        }
+        if (!hasPermission(context)) {
+            Log.i(TAG, "跳过打开简报：没有通知权限")
+            return false
+        }
+
+        val now = System.currentTimeMillis()
+        val cityKey = CityIdentity.key(city)
+        val baseline = WeatherBriefing.pickBaseline(
+            history = ObservationStore(context).load(),
+            cityKey = cityKey,
+            nowMs = now,
+        )
+        val snapshot = WidgetSnapshot.from(city, weather, air, updatedAtMs)
+        val current = weather.current
+        val briefing = WeatherBriefing.build(
+            snapshot = snapshot,
+            feelsLikeText = current.apparentTemperature?.let { "${it.roundToInt()}°" },
+            humidityText = current.humidity?.let { "$it%" },
+            windText = current.windSpeed?.let { "${windDirectionLabel(current.windDirection)} ${it.roundToInt()} km/h" },
+            baseline = baseline,
+        )
+
+        ensureChannel(context)
+
+        val pending = contentIntent(context)
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification_weather)
+            .setContentTitle(briefing.title)
+            .setContentText(briefing.basicLine)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(briefing.fullText))
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setOnlyAlertOnce(false)
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(BRIEFING_NOTIFICATION_ID, notification)
+        }.onFailure {
+            Log.w(TAG, "打开简报发送失败", it)
+            return false
+        }
+
+        Log.i(TAG, "已推送打开简报：${briefing.fullText.replace("\n", " | ")}")
+        return true
+    }
+
+    private fun contentIntent(context: Context): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        return PendingIntent.getActivity(
+            context,
+            0,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     }
 }

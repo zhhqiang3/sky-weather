@@ -42,6 +42,10 @@ data class WeatherUiState(
     val regions: List<Region> = emptyList(),
     val regionsLoaded: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    /** 天气提醒总开关（设置页）：打开 App 简报与后台变化提醒共用 */
+    val notificationsEnabled: Boolean = true,
+    /** 后台自动刷新间隔（小时），0 = 关闭（默认） */
+    val backgroundRefreshHours: Int = 0,
 ) {
     val active: CityPage
         get() = pages.getOrElse(activeIndex) { pages.first() }

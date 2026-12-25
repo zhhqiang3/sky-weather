@@ -4,6 +4,7 @@ import android.content.Context
 import android.location.Location
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.hq.skyweather.data.AirData
 import com.hq.skyweather.data.AirPayload
 import com.hq.skyweather.data.CachedCity
 import com.hq.skyweather.data.CachedPage
@@ -11,14 +12,19 @@ import com.hq.skyweather.data.CachedSession
 import com.hq.skyweather.data.City
 import com.hq.skyweather.data.CityIdentity
 import com.hq.skyweather.data.ForecastPayload
+import com.hq.skyweather.data.ObservationStore
 import com.hq.skyweather.data.Region
 import com.hq.skyweather.data.RegionDirectory
 import com.hq.skyweather.data.ThemeMode
 import com.hq.skyweather.data.WeatherCache
+import com.hq.skyweather.data.WeatherData
+import com.hq.skyweather.data.WeatherObservation
 import com.hq.skyweather.data.WeatherRepository
 import com.hq.skyweather.location.LocationResolver
 import com.hq.skyweather.location.RegionNames
+import com.hq.skyweather.widget.WeatherNotifier
 import com.hq.skyweather.widget.WidgetBridge
+import com.hq.skyweather.widget.WidgetScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -57,11 +63,21 @@ class WeatherViewModel(
     private val rawForecast = mutableMapOf<String, ForecastPayload>()
     private val rawAir = mutableMapOf<String, AirPayload>()
 
+    private var observationStore: ObservationStore? = null
+
+    /** 本次 App 会话是否已经尝试过「打开简报」，保证每次打开只推一次 */
+    private var briefingAttempted = false
+
     private var started = false
 
     private fun ensureCache(context: Context): WeatherCache {
         appContext = context.applicationContext
         return cache ?: WeatherCache(context.applicationContext).also { cache = it }
+    }
+
+    private fun ensureObservationStore(context: Context): ObservationStore {
+        appContext = context.applicationContext
+        return observationStore ?: ObservationStore(context.applicationContext).also { observationStore = it }
     }
 
     private fun cityKey(city: City): String = CityIdentity.key(city)
@@ -91,7 +107,13 @@ class WeatherViewModel(
         val appContext = context.applicationContext
         val weatherCache = ensureCache(appContext)
         restoreFromCache(weatherCache)
-        _state.update { it.copy(themeMode = weatherCache.loadThemeMode()) }
+        _state.update {
+            it.copy(
+                themeMode = weatherCache.loadThemeMode(),
+                notificationsEnabled = weatherCache.loadNotifyEnabled(),
+                backgroundRefreshHours = weatherCache.loadBackgroundRefreshHours(),
+            )
+        }
 
         val active = _state.value.active
         if (active.isManualCity) {
@@ -298,8 +320,49 @@ class WeatherViewModel(
             }
             _state.update { it.copy(refreshing = false) }
             persist()
-            if (success) syncWidget()
+            if (success) {
+                syncWidget()
+                recordObservation(city, weatherPair?.first, airPair?.first, fetchedAt)
+                maybeNotifyOpenBriefing(key)
+            }
         }
+    }
+
+    /** 每次成功刷新记一条观测，作为「近 12 小时天气变化」的基线；与通知开关无关，始终记录 */
+    private fun recordObservation(city: City, weather: WeatherData?, air: AirData?, atMs: Long) {
+        val context = appContext ?: return
+        // 天气请求失败时只有空气质量成功，没有可比较的温度 / 天气现象，不记
+        weather ?: return
+        ensureObservationStore(context).record(
+            WeatherObservation.from(
+                cityKey = cityKey(city),
+                weather = weather,
+                air = air,
+                atMs = atMs,
+            ),
+        )
+    }
+
+    /**
+     * 打开 App 后第一次成功拿到当前城市数据时，推送「近 12 小时变化 + 当前实况」。
+     * 只针对当前页城市，一次进程生命周期只触发一次；手动刷新 / 切城市不会再弹。
+     */
+    private fun maybeNotifyOpenBriefing(loadedKey: String) {
+        if (briefingAttempted) return
+        val context = appContext ?: return
+        val state = _state.value
+        if (!state.notificationsEnabled) return
+        val active = state.active
+        if (cityKey(active.city) != loadedKey) return
+        val weather = active.weather ?: return
+        briefingAttempted = true
+        WeatherNotifier.notifyAppOpenBriefing(
+            context = context,
+            city = active.city,
+            weather = weather,
+            air = active.air,
+            updatedAtMs = active.updatedAtMs,
+        )
     }
 
     private fun mutatePage(key: String, transform: (CityPage) -> CityPage) {
@@ -447,5 +510,21 @@ class WeatherViewModel(
 
     fun cycleThemeMode() {
         setThemeMode(_state.value.themeMode.next())
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        ensureCache(appContext ?: return).saveNotifyEnabled(enabled)
+        _state.update { it.copy(notificationsEnabled = enabled) }
+    }
+
+    /**
+     * 设置后台自动刷新间隔：0 = 关闭（默认），其余为 1 / 3 / 5 / 12 / 24 小时。
+     * 持久化后立刻重排 WorkManager 周期任务（关闭则取消）。
+     */
+    fun setBackgroundRefreshHours(hours: Int) {
+        val normalized = WeatherCache.normalizeBackgroundRefreshHours(hours)
+        ensureCache(appContext ?: return).saveBackgroundRefreshHours(normalized)
+        _state.update { it.copy(backgroundRefreshHours = normalized) }
+        appContext?.let { WidgetScheduler.applyInterval(it, normalized) }
     }
 }

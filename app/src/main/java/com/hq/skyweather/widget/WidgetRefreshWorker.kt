@@ -10,8 +10,11 @@ import com.hq.skyweather.data.CachedCity
 import com.hq.skyweather.data.CachedPage
 import com.hq.skyweather.data.CachedSession
 import com.hq.skyweather.data.City
+import com.hq.skyweather.data.CityIdentity
 import com.hq.skyweather.data.ForecastPayload
+import com.hq.skyweather.data.ObservationStore
 import com.hq.skyweather.data.WeatherCache
+import com.hq.skyweather.data.WeatherObservation
 import com.hq.skyweather.data.WeatherRepository
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -61,6 +64,16 @@ class WidgetRefreshWorker(
             updatedAtMs = fetchedAt,
         )
         store.saveSnapshot(snapshot)
+        // 后台每次成功刷新都记入观测历史（周期由设置页「后台自动刷新」决定，默认关闭）：
+        // 用户下次打开 App 时才能看到「近 12 小时变化」
+        ObservationStore(applicationContext).record(
+            WeatherObservation.from(
+                cityKey = CityIdentity.key(city),
+                weather = weatherPair.first,
+                air = airPair?.first,
+                atMs = fetchedAt,
+            ),
+        )
 
         persistToAppCache(cache, session, activeIndex, cachedPage, weatherPair.second, airPair?.second, fetchedAt)
 

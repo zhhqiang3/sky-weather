@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -38,14 +39,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hq.skyweather.data.AirData
 import com.hq.skyweather.data.AqiLevel
 import com.hq.skyweather.data.CityClock
-import com.hq.skyweather.data.ThemeMode
 import com.hq.skyweather.data.WeatherData
 import com.hq.skyweather.data.WeatherSource
 import com.hq.skyweather.data.windDirectionLabel
@@ -92,8 +91,8 @@ fun WeatherScreen(
     page: CityPage,
     pageIndex: Int,
     viewModel: WeatherViewModel,
-    darkTheme: Boolean,
     onOpenSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val weather = page.weather
@@ -119,10 +118,8 @@ fun WeatherScreen(
                 subtitle = pageSubtitle(page, state, isActive),
                 locating = state.locating && isActive,
                 refreshing = (page.syncing || (state.refreshing && isActive)),
-                themeMode = state.themeMode,
-                darkTheme = darkTheme,
                 onSearch = onOpenSearch,
-                onToggleTheme = viewModel::cycleThemeMode,
+                onOpenSettings = onOpenSettings,
                 onRefresh = viewModel::refresh,
             )
 
@@ -251,10 +248,8 @@ private fun TopBar(
     subtitle: String,
     locating: Boolean,
     refreshing: Boolean,
-    themeMode: ThemeMode,
-    darkTheme: Boolean,
     onSearch: () -> Unit,
-    onToggleTheme: () -> Unit,
+    onOpenSettings: () -> Unit,
     onRefresh: () -> Unit,
 ) {
     Row(
@@ -284,8 +279,9 @@ private fun TopBar(
         IconButton(onClick = onSearch) {
             Icon(Icons.Filled.Search, contentDescription = "搜索城市", tint = Navy.copy(alpha = 0.8f))
         }
-        IconButton(onClick = onToggleTheme) {
-            ThemeGlyph(mode = themeMode, darkTheme = darkTheme, tint = Navy.copy(alpha = 0.8f))
+        // 页面设置统一收进「设置」页（主题、提醒、城市管理、关于与检查更新）
+        IconButton(onClick = onOpenSettings) {
+            Icon(Icons.Filled.Settings, contentDescription = "设置", tint = Navy.copy(alpha = 0.8f))
         }
         IconButton(onClick = onRefresh) {
             if (locating || refreshing) {
@@ -296,67 +292,6 @@ private fun TopBar(
                 )
             } else {
                 Icon(Icons.Filled.Refresh, contentDescription = "刷新", tint = Navy.copy(alpha = 0.8f))
-            }
-        }
-    }
-}
-
-/**
- * 主题按钮三态：
- * - 跟随系统：圆环 + 左半实心，表示「明暗各一半」；
- * - 浅色：太阳；
- * - 深色：月亮。
- */
-@Composable
-private fun ThemeGlyph(mode: ThemeMode, darkTheme: Boolean, tint: Color) {
-    val resolved: ThemeMode = if (mode == ThemeMode.SYSTEM) {
-        if (darkTheme) ThemeMode.DARK else ThemeMode.LIGHT
-    } else {
-        mode
-    }
-    // 绘制 lambda 不在 Composable 上下文，颜色先取出来
-    val pageBg = PageBackground
-    Canvas(Modifier.size(20.dp)) {
-        val r = size.minDimension * 0.30f
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val strokeWidth = size.minDimension * 0.075f
-
-        when (mode) {
-            ThemeMode.SYSTEM -> {
-                drawCircle(tint.copy(alpha = 0.30f), radius = r, center = center)
-                drawArc(
-                    color = tint,
-                    startAngle = 90f,
-                    sweepAngle = 180f,
-                    useCenter = true,
-                    topLeft = Offset(center.x - r, center.y - r),
-                    size = androidx.compose.ui.geometry.Size(r * 2f, r * 2f),
-                )
-                drawCircle(tint, radius = r, center = center, style = Stroke(width = strokeWidth))
-            }
-            ThemeMode.DARK, ThemeMode.LIGHT -> {
-                if (resolved == ThemeMode.DARK) {
-                    drawCircle(tint, radius = r * 1.05f, center = center)
-                    drawCircle(
-                        pageBg,
-                        radius = r * 0.9f,
-                        center = Offset(center.x + r * 0.62f, center.y - r * 0.45f),
-                    )
-                } else {
-                    drawCircle(tint, radius = r * 0.72f, center = center)
-                    repeat(8) { index ->
-                        val angle = Math.toRadians(index * 45.0)
-                        val start = Offset(
-                            center.x + (r * 1.15f * kotlin.math.cos(angle)).toFloat(),
-                            center.y + (r * 1.15f * kotlin.math.sin(angle)).toFloat(),
-                        )
-                        val end = Offset(
-                            center.x + (r * 1.62f * kotlin.math.cos(angle)).toFloat(),
-                            center.y + (r * 1.62f * kotlin.math.sin(angle)).toFloat(),
-                        )
-                        drawLine(tint, start, end, strokeWidth = strokeWidth)
-                    }
-                }
             }
         }
     }

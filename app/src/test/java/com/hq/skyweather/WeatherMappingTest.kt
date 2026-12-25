@@ -24,8 +24,11 @@ import com.hq.skyweather.data.RegionLevel
 import com.hq.skyweather.data.SkyCondition
 import com.hq.skyweather.data.TencentWeatherResponse
 import com.hq.skyweather.data.ThemeMode
+import com.hq.skyweather.data.UpdateChecker
+import com.hq.skyweather.data.WeatherBriefing
 import com.hq.skyweather.data.WeatherCache
 import com.hq.skyweather.data.WeatherKind
+import com.hq.skyweather.data.WeatherObservation
 import com.hq.skyweather.data.WeatherSource
 import com.hq.skyweather.data.dto.toAirData
 import com.hq.skyweather.data.dto.toWeatherData
@@ -644,5 +647,125 @@ class WeatherMappingTest {
 
         val matched = RegionDirectory.search(regions, "深圳")
         assertEquals(listOf("深圳市", "南山区"), matched.map { it.name })
+    }
+
+    @Test
+    fun updateCheckerComparesSemanticVersions() {
+        assertTrue(UpdateChecker.isNewer("1.2.5", "1.2.4"))
+        assertFalse(UpdateChecker.isNewer("1.2.4", "1.2.4"))
+        assertTrue(UpdateChecker.isNewer("v1.10.0", "1.9.9"))
+        assertTrue(UpdateChecker.isNewer("2.0", "1.9.9"))
+        assertFalse(UpdateChecker.isNewer("1.2.4-beta", "1.2.4"))
+        assertFalse(UpdateChecker.isNewer("1.2.3", "1.2.4"))
+        assertNull(UpdateChecker.parseVersion("abc"))
+    }
+
+    @Test
+    fun updateCheckerParsesLatestReleasePayload() {
+        val payload = """
+        {
+          "tag_name": "v1.2.5",
+          "name": "晴空天气 v1.2.5",
+          "body": "## 晴空天气 v1.2.5\n\n- 新增设置与关于页\n- 打开 App 推送近 12 小时天气变化\n\n**安装方式**：下载附件中的 APK 直接安装\n\n**SHA-256**：abc123",
+          "published_at": "2026-12-26T01:00:00Z",
+          "html_url": "https://github.com/zhhqiang3/sky-weather/releases/tag/v1.2.5",
+          "assets": [
+            {"name": "SkyWeather-v1.2.5.apk", "size": 3145728, "browser_download_url": "https://github.com/zhhqiang3/sky-weather/releases/download/v1.2.5/SkyWeather-v1.2.5.apk"},
+            {"name": "checksums.txt", "size": 64, "browser_download_url": "https://example.com/checksums.txt"}
+          ]
+        }
+        """.trimIndent()
+        val release = UpdateChecker.parseRelease(payload)
+        assertNotNull(release)
+        assertEquals("1.2.5", release!!.version)
+        assertEquals("v1.2.5", release.tagName)
+        assertEquals("3.0 MB", release.apkSizeText)
+        assertEquals("2026-12-26", release.publishedDateText)
+        assertTrue(release.apkUrl!!.endsWith("SkyWeather-v1.2.5.apk"))
+        val lines = UpdateChecker.summaryLines(release.notes)
+        assertEquals(listOf("新增设置与关于页", "打开 App 推送近 12 小时天气变化"), lines)
+        assertNull(UpdateChecker.parseRelease("not json"))
+    }
+
+    @Test
+    fun openBriefingSummarizesLastHalfDayChanges() {
+        val hour = 60 * 60 * 1000L
+        val now = 1_800_000_000_000L
+        val history = listOf(
+            // 超过 12 小时，不进窗口
+            WeatherObservation("city", now - 13 * hour, 30, SkyCondition.CLEAR, "晴", 30),
+            // 最接近 12 小时前的一条：应被选为基线
+            WeatherObservation("city", now - 11 * hour, 12, SkyCondition.CLOUDY, "多云", 96),
+            WeatherObservation("city", now - 2 * hour, 15, SkyCondition.CLOUDY, "多云", 80),
+            // 别的城市不参与
+            WeatherObservation("other", now - 11 * hour, 99, SkyCondition.SNOW, "雪", 300),
+            // 30 分钟内刚记的，不算历史基线
+            WeatherObservation("city", now - 10 * 60 * 1000L, 17, SkyCondition.CLEAR, "晴", 40),
+        )
+        val baseline = WeatherBriefing.pickBaseline(history, "city", now)
+        assertNotNull(baseline)
+        assertEquals(now - 11 * hour, baseline!!.atMs)
+
+        val snapshot = WidgetSnapshot(
+            cityName = "石家庄",
+            cityRegion = "长安区",
+            temperature = 18,
+            sky = SkyCondition.CLEAR,
+            weatherLabel = "晴",
+            high = 22,
+            low = 11,
+            aqi = 42,
+            aqiLabel = "优",
+        )
+        val briefing = WeatherBriefing.build(
+            snapshot = snapshot,
+            feelsLikeText = "17°",
+            humidityText = "45%",
+            windText = "东南风 12 km/h",
+            baseline = baseline,
+        )
+        assertEquals("石家庄 · 长安区", briefing.title)
+        assertTrue(briefing.hasHistory)
+        assertTrue(briefing.basicLine.contains("现在 18° 晴"))
+        assertTrue(briefing.basicLine.contains("体感 17°"))
+        assertTrue(briefing.detailLine.contains("AQI 42 · 优"))
+        assertTrue(briefing.detailLine.contains("湿度 45%"))
+        assertTrue(briefing.changeLine.contains("气温 12°→18°（+6°）"))
+        assertTrue(briefing.changeLine.contains("天气 多云→晴"))
+        assertTrue(briefing.changeLine.contains("空气质量 良→优"))
+        assertTrue(briefing.fullText.contains("近12小时"))
+    }
+
+    @Test
+    fun openBriefingWithoutHistoryStillCarriesBasics() {
+        val snapshot = WidgetSnapshot(
+            cityName = "深圳",
+            cityRegion = "南山区",
+            temperature = 21,
+            sky = SkyCondition.PARTLY_CLOUDY,
+            weatherLabel = "多云",
+            aqi = 60,
+            aqiLabel = "良",
+        )
+        val briefing = WeatherBriefing.build(snapshot, null, null, null, null)
+        assertFalse(briefing.hasHistory)
+        assertTrue(briefing.basicLine.contains("现在 21° 多云"))
+        assertTrue(briefing.changeLine.contains("暂无更早的记录"))
+        assertNull(WeatherBriefing.pickBaseline(emptyList(), "city", 1_800_000_000_000L))
+    }
+
+    @Test
+    fun backgroundRefreshOptionsDefaultOffAndFallBackSafely() {
+        // 默认关闭，可选 1 / 3 / 5 / 12 / 24 小时
+        assertEquals(listOf(0, 1, 3, 5, 12, 24), WeatherCache.BACKGROUND_REFRESH_OPTIONS)
+        assertEquals(0, WeatherCache.normalizeBackgroundRefreshHours(-1))
+        assertEquals(0, WeatherCache.normalizeBackgroundRefreshHours(2))
+        assertEquals(0, WeatherCache.normalizeBackgroundRefreshHours(48))
+        assertEquals(1, WeatherCache.normalizeBackgroundRefreshHours(1))
+        assertEquals(24, WeatherCache.normalizeBackgroundRefreshHours(24))
+        assertEquals("已关闭", WeatherCache.backgroundRefreshLabel(0))
+        assertEquals("每 12 小时", WeatherCache.backgroundRefreshLabel(12))
+        assertEquals("关闭", WeatherCache.backgroundRefreshOptionLabel(0))
+        assertEquals("每 3 小时", WeatherCache.backgroundRefreshOptionLabel(3))
     }
 }
