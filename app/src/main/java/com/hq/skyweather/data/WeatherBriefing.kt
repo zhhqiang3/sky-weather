@@ -93,11 +93,11 @@ object WeatherBriefing {
         baseline: WeatherObservation?,
     ): Briefing {
         val basicParts = mutableListOf<String>()
-        basicParts += "现在 ${snapshot.temperatureText} ${snapshot.weatherLabel}"
+        basicParts += "现在${snapshot.weatherLabel}，${snapshot.temperatureText}"
         if (!feelsLikeText.isNullOrBlank()) basicParts += "体感 $feelsLikeText"
         if (snapshot.high != null || snapshot.low != null) {
             basicParts += listOfNotNull(
-                snapshot.high?.let { "最高 $it°" },
+                snapshot.high?.let { "今天最高 $it°" },
                 snapshot.low?.let { "最低 $it°" },
             ).joinToString(" ")
         }
@@ -108,9 +108,9 @@ object WeatherBriefing {
         if (!windText.isNullOrBlank()) detailParts += windText
 
         val changeLine = if (baseline == null) {
-            "近12小时：暂无更早的记录，已为你更新当前实况"
+            "这是我记下的第一笔，之后就能告诉你天气变了多少。"
         } else {
-            "近12小时：" + describeChanges(baseline, snapshot)
+            "和半天前比，" + describeChanges(baseline, snapshot) + "。"
         }
 
         return Briefing(
@@ -129,16 +129,16 @@ object WeatherBriefing {
         val nowTemp = now.temperature
         if (baseTemp != null && nowTemp != null) {
             val delta = nowTemp - baseTemp
-            parts += if (delta == 0) {
-                "气温持平 $nowTemp°"
-            } else {
-                "气温 $baseTemp°→$nowTemp°（${if (delta > 0) "+" else ""}$delta°）"
+            parts += when {
+                delta == 0 -> "气温没怎么变，还是 $nowTemp°"
+                delta > 0 -> "暖和了 $delta°（$baseTemp°→$nowTemp°）"
+                else -> "凉了 ${-delta}°（$baseTemp°→$nowTemp°）"
             }
         }
 
         val nowLabel = now.weatherLabel.takeIf { it.isNotBlank() && it != "—" } ?: now.sky.defaultLabel()
         val baseLabel = base.weatherLabel.takeIf { it.isNotBlank() && it != "—" } ?: base.sky.defaultLabel()
-        parts += if (base.sky != now.sky) "天气 $baseLabel→$nowLabel" else "天气仍为$nowLabel"
+        parts += if (base.sky != now.sky) "天气从$baseLabel变成了$nowLabel" else "天气还是$nowLabel"
 
         val baseAqi = base.aqi
         val nowAqi = now.aqi
@@ -146,12 +146,15 @@ object WeatherBriefing {
             val baseLevel = AqiLevel.of(baseAqi)
             val nowLevel = AqiLevel.of(nowAqi)
             parts += when {
-                baseLevel != nowLevel -> "空气质量 ${baseLevel.label}→${nowLevel.label}"
-                abs(nowAqi - baseAqi) >= 20 -> "AQI $baseAqi→$nowAqi"
-                else -> "空气质量保持${nowLevel.label}"
+                baseLevel != nowLevel && nowLevel.ordinal > baseLevel.ordinal ->
+                    "空气差了些（${baseLevel.label}→${nowLevel.label}）"
+                baseLevel != nowLevel -> "空气好转了（${baseLevel.label}→${nowLevel.label}）"
+                abs(nowAqi - baseAqi) >= 20 && nowAqi > baseAqi -> "空气稍微差了点（AQI $baseAqi→$nowAqi）"
+                abs(nowAqi - baseAqi) >= 20 -> "空气稍微好了点（AQI $baseAqi→$nowAqi）"
+                else -> "空气还是${nowLevel.label}"
             }
         }
 
-        return parts.joinToString("；")
+        return parts.joinToString("，")
     }
 }
