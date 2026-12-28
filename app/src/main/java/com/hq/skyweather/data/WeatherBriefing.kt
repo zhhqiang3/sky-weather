@@ -138,7 +138,7 @@ object WeatherBriefing {
 
         val nowLabel = now.weatherLabel.takeIf { it.isNotBlank() && it != "—" } ?: now.sky.defaultLabel()
         val baseLabel = base.weatherLabel.takeIf { it.isNotBlank() && it != "—" } ?: base.sky.defaultLabel()
-        parts += if (base.sky != now.sky) "天气从$baseLabel变成了$nowLabel" else "天气还是$nowLabel"
+        parts += if (base.sky != now.sky) "天气从${baseLabel}变成了${nowLabel}" else "天气还是$nowLabel"
 
         val baseAqi = base.aqi
         val nowAqi = now.aqi
