@@ -115,14 +115,13 @@ object WeatherNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        // 先说发生了什么、该怎么办，数字放第二行当参考，不抢话
         val body = buildString {
             append(change.summary)
-            append(" · ")
-            append(current.temperatureText)
-            if (current.aqi != null) {
-                append(" · ")
-                append(current.aqiText)
-            }
+            append("。")
+            if (change.advice.isNotBlank()) append(change.advice)
+            append("\n现在 ${current.temperatureText} ${current.weatherLabel}")
+            if (current.aqi != null) append("，${current.aqiText}")
         }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)

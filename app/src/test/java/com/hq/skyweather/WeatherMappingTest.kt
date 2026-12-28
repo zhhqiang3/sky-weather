@@ -594,12 +594,14 @@ class WeatherMappingTest {
         assertNull(WeatherChangeDetector.detect(base, base.copy(temperature = 22)))
         // 天气现象变化要推
         val rainy = base.copy(sky = SkyCondition.RAIN, weatherLabel = "小雨")
-        assertEquals(listOf("天气转为小雨"), WeatherChangeDetector.detect(base, rainy)!!.reasons)
+        val rainyChange = WeatherChangeDetector.detect(base, rainy)!!
+        assertEquals(listOf("下起雨来了"), rainyChange.reasons)
+        assertTrue(rainyChange.advice.contains("带把伞"))
         // 空气质量跨级要推
         val polluted = base.copy(aqi = 130, aqiLabel = "轻度污染")
-        assertTrue(WeatherChangeDetector.detect(base, polluted)!!.reasons.any { it.contains("空气质量") })
+        assertTrue(WeatherChangeDetector.detect(base, polluted)!!.reasons.any { it.contains("空气") })
         // 温度大幅变化要推
-        assertTrue(WeatherChangeDetector.detect(base, base.copy(temperature = 26))!!.reasons.any { it.contains("气温") })
+        assertTrue(WeatherChangeDetector.detect(base, base.copy(temperature = 26))!!.reasons.any { it.contains("暖和") })
         // 换城市不算「变化」，否则一次定位切换就会白推一条
         assertNull(
             WeatherChangeDetector.detect(
@@ -726,14 +728,14 @@ class WeatherMappingTest {
         )
         assertEquals("石家庄 · 长安区", briefing.title)
         assertTrue(briefing.hasHistory)
-        assertTrue(briefing.basicLine.contains("现在 18° 晴"))
+        assertTrue(briefing.basicLine.contains("现在晴，18°"))
         assertTrue(briefing.basicLine.contains("体感 17°"))
         assertTrue(briefing.detailLine.contains("AQI 42 · 优"))
         assertTrue(briefing.detailLine.contains("湿度 45%"))
-        assertTrue(briefing.changeLine.contains("气温 12°→18°（+6°）"))
-        assertTrue(briefing.changeLine.contains("天气 多云→晴"))
-        assertTrue(briefing.changeLine.contains("空气质量 良→优"))
-        assertTrue(briefing.fullText.contains("近12小时"))
+        assertTrue(briefing.changeLine.contains("暖和了 6°（12°→18°）"))
+        assertTrue(briefing.changeLine.contains("天气从多云变成了晴"))
+        assertTrue(briefing.changeLine.contains("空气好转了（良→优）"))
+        assertTrue(briefing.fullText.contains("和半天前比"))
     }
 
     @Test
@@ -749,8 +751,8 @@ class WeatherMappingTest {
         )
         val briefing = WeatherBriefing.build(snapshot, null, null, null, null)
         assertFalse(briefing.hasHistory)
-        assertTrue(briefing.basicLine.contains("现在 21° 多云"))
-        assertTrue(briefing.changeLine.contains("暂无更早的记录"))
+        assertTrue(briefing.basicLine.contains("现在多云，21°"))
+        assertTrue(briefing.changeLine.contains("记下的第一笔"))
         assertNull(WeatherBriefing.pickBaseline(emptyList(), "city", 1_800_000_000_000L))
     }
 
