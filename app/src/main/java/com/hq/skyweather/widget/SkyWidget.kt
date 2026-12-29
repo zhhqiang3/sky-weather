@@ -11,7 +11,10 @@ import androidx.glance.GlanceModifier
 import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.action.actionStartActivity
+import androidx.glance.action.ActionParameters
 import androidx.glance.action.clickable
+import androidx.glance.appwidget.action.ActionCallback
+import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.cornerRadius
@@ -151,6 +154,21 @@ private fun SkyWidgetContent(snapshot: WidgetSnapshot?, aqiLevel: AqiLevel) {
             }
             Spacer(GlanceModifier.defaultWeight())
             Text(
+                text = "⟳ 刷新",
+                style = TextStyle(
+                    color = ColorProvider(InkSecondary),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                maxLines = 1,
+                modifier = GlanceModifier
+                    .cornerRadius(10.dp)
+                    .background(ColorProvider(Color(0x33FFFFFF)))
+                    .clickable(actionRunCallback<RefreshWidgetAction>())
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+            Spacer(GlanceModifier.size(8.dp))
+            Text(
                 text = "${snapshot.updatedAtText} 更新",
                 style = TextStyle(color = ColorProvider(InkTertiary), fontSize = 11.sp),
                 maxLines = 1,
@@ -193,4 +211,14 @@ internal fun iconFor(kind: WeatherKind): Int = when (kind) {
     WeatherKind.DRIZZLE, WeatherKind.RAIN, WeatherKind.HEAVY_RAIN -> R.drawable.ic_widget_rain
     WeatherKind.SNOW -> R.drawable.ic_widget_snow
     WeatherKind.THUNDER -> R.drawable.ic_widget_thunder
+}
+/** 小组件上的「刷新」按钮：原地拉一次最新数据，不用打开 App */
+class RefreshWidgetAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters,
+    ) {
+        WidgetScheduler.refreshNow(context)
+    }
 }
