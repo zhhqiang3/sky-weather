@@ -20,11 +20,21 @@ import java.io.FileOutputStream
  * 手工 Canvas 绘制，不依赖截图权限，离线缓存数据也能分享。
  */
 fun shareWeatherCard(context: Context, city: City, weather: WeatherData, air: AirData?) {
-    val bitmap = drawShareCard(city, weather, air)
-    val dir = File(context.cacheDir, "share").apply { mkdirs() }
-    val file = File(dir, "sky-weather-${System.currentTimeMillis()}.png")
-    FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    // 画图 + 写 PNG 放后台线程，点分享时界面不卡；画完再回主线程拉起分享面板
+    val appContext = context.applicationContext
+    Thread {
+        val bitmap = drawShareCard(city, weather, air)
+        val dir = File(appContext.cacheDir, "share").apply { mkdirs() }
+        val file = File(dir, "sky-weather-${System.currentTimeMillis()}.png")
+        FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val uri = FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", file)
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            launchShare(context, city, weather, uri)
+        }
+    }.start()
+}
+
+private fun launchShare(context: Context, city: City, weather: WeatherData, uri: android.net.Uri) {
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "image/png"
         putExtra(Intent.EXTRA_STREAM, uri)

@@ -33,5 +33,5 @@ fun dressAdvice(current: CurrentSnapshot, today: DailyPoint?): String {
     if (max != null && min != null && max - min >= 10) {
         extras += "今天温差 ${(max - min).roundToInt()}°，外套方便穿脱的那种最好"
     }
-    return if (extras.isEmpty()) base else base + extras.joinToString("，") + "。"
+    return if (extras.isEmpty()) base else base.removeSuffix("。") + "；" + extras.joinToString("，") + "。"
 }
