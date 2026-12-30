@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -45,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import com.hq.skyweather.data.AirData
 import com.hq.skyweather.data.AqiLevel
 import com.hq.skyweather.data.CityClock
+import com.hq.skyweather.data.dressAdvice
 import com.hq.skyweather.data.WeatherData
 import com.hq.skyweather.data.WeatherSource
 import com.hq.skyweather.data.windDirectionLabel
@@ -52,6 +54,7 @@ import com.hq.skyweather.ui.CityPage
 import com.hq.skyweather.ui.WeatherUiState
 import com.hq.skyweather.ui.WeatherViewModel
 import com.hq.skyweather.ui.ageText
+import com.hq.skyweather.ui.shareWeatherCard
 import com.hq.skyweather.ui.aqiStandardText
 import com.hq.skyweather.ui.components.AqiBadge
 import com.hq.skyweather.ui.components.AqiScale
@@ -95,6 +98,7 @@ fun WeatherScreen(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val weather = page.weather
     val air = page.air
     val isActive = pageIndex == state.activeIndex
@@ -121,6 +125,9 @@ fun WeatherScreen(
                 onSearch = onOpenSearch,
                 onOpenSettings = onOpenSettings,
                 onRefresh = viewModel::refresh,
+                onShare = if (weather != null) {
+                    { shareWeatherCard(context, page.city, weather, air) }
+                } else null,
             )
 
             if (state.pages.size > 1) {
@@ -132,6 +139,8 @@ fun WeatherScreen(
 
             if (weather != null) {
                 HeroCard(weather = weather, isDay = weather.current.isDay, fromCache = page.fromCache, updatedAtMs = page.updatedAtMs)
+                Spacer(Modifier.height(14.dp))
+                DressAdviceCard(weather, air)
                 Spacer(Modifier.height(14.dp))
             } else if (page.loading) {
                 HeroSkeleton()
@@ -221,6 +230,21 @@ private fun pageSubtitle(page: CityPage, state: WeatherUiState, isActive: Boolea
 }
 
 @Composable
+private fun DressAdviceCard(weather: WeatherData, air: AirData?) {
+    SkyCard(Modifier.fillMaxWidth()) {
+        Column {
+            SectionHeader(title = "今天怎么穿", trailing = { CaptionText("穿衣建议") })
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = dressAdvice(weather.current, weather.daily.firstOrNull(), air?.aqi),
+                style = MaterialTheme.typography.bodyLarge,
+                color = Navy,
+            )
+        }
+    }
+}
+
+@Composable
 private fun PageDots(count: Int, active: Int) {
     // 未选中点要「安静但看得见」：深色底用弱文字色提亮，浅色底也不能用近乎背景的 Track
     val idleDot = Muted.copy(alpha = if (LocalSkyPalette.current.isDark) 0.45f else 0.40f)
@@ -251,6 +275,7 @@ private fun TopBar(
     onSearch: () -> Unit,
     onOpenSettings: () -> Unit,
     onRefresh: () -> Unit,
+    onShare: (() -> Unit)? = null,
 ) {
     Row(
         Modifier
@@ -275,6 +300,11 @@ private fun TopBar(
                 maxLines = 1,
             )
             Text(text = subtitle, style = MaterialTheme.typography.labelMedium, color = Muted)
+        }
+        if (onShare != null) {
+            IconButton(onClick = onShare) {
+                Icon(Icons.Filled.Share, contentDescription = "分享天气卡片", tint = Navy.copy(alpha = 0.8f))
+            }
         }
         IconButton(onClick = onSearch) {
             Icon(Icons.Filled.Search, contentDescription = "搜索城市", tint = Navy.copy(alpha = 0.8f))

@@ -1,5 +1,8 @@
 package com.hq.skyweather
 
+import com.hq.skyweather.data.CurrentSnapshot
+import com.hq.skyweather.data.DailyPoint
+import com.hq.skyweather.data.dressAdvice
 import com.hq.skyweather.data.AqiLevel
 import com.hq.skyweather.data.AqiStandard
 import com.hq.skyweather.data.CachedCity
@@ -769,5 +772,22 @@ class WeatherMappingTest {
         assertEquals("每 12 小时", WeatherCache.backgroundRefreshLabel(12))
         assertEquals("关闭", WeatherCache.backgroundRefreshOptionLabel(0))
         assertEquals("每 3 小时", WeatherCache.backgroundRefreshOptionLabel(3))
+    }
+
+    @Test
+    fun dressAdviceFollowsFeelsLikeAndExtras() {
+        fun current(feel: Double, sky: SkyCondition = SkyCondition.CLEAR, wind: Double? = 5.0) =
+            CurrentSnapshot(null, feel, feel, 50, wind, 90.0, 1013.0, 20.0, 0.0, sky, "晴", true)
+        assertTrue(dressAdvice(current(30.0), null).contains("短袖"))
+        assertTrue(dressAdvice(current(19.0), null).contains("薄外套"))
+        assertTrue(dressAdvice(current(-3.0), null).contains("羽绒服"))
+        val rainy = dressAdvice(current(15.0, SkyCondition.RAIN), null)
+        assertTrue(rainy.contains("带把伞"))
+        assertFalse(rainy.contains("。出门"))
+        assertTrue(dressAdvice(current(15.0, wind = 40.0), null).contains("防风"))
+        val swing = DailyPoint(null, SkyCondition.CLEAR, 28.0, 15.0, null, null, null, null)
+        assertTrue(dressAdvice(current(20.0), swing).contains("温差 13°"))
+        assertTrue(dressAdvice(current(-3.0), null, aqi = 237).contains("戴口罩"))
+        assertFalse(dressAdvice(current(-3.0), null, aqi = 80).contains("口罩"))
     }
 }
