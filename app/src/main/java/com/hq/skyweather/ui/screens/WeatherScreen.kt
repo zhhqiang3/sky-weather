@@ -22,8 +22,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
@@ -120,11 +118,7 @@ fun WeatherScreen(
             TopBar(
                 cityLine = page.city.displayName,
                 subtitle = pageSubtitle(page, state, isActive),
-                locating = state.locating && isActive,
-                refreshing = (page.syncing || (state.refreshing && isActive)),
                 onSearch = onOpenSearch,
-                onOpenSettings = onOpenSettings,
-                onRefresh = viewModel::refresh,
                 onShare = if (weather != null) {
                     { shareWeatherCard(context, page.city, weather, air) }
                 } else null,
@@ -208,6 +202,9 @@ fun WeatherScreen(
                 Spacer(Modifier.height(14.dp))
             }
 
+            SettingsEntry(onOpenSettings = onOpenSettings)
+            Spacer(Modifier.height(14.dp))
+
             FooterNote(weather = weather, air = air)
             Spacer(Modifier.height(24.dp))
         }
@@ -270,11 +267,7 @@ private fun PageDots(count: Int, active: Int) {
 private fun TopBar(
     cityLine: String,
     subtitle: String,
-    locating: Boolean,
-    refreshing: Boolean,
     onSearch: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onRefresh: () -> Unit,
     onShare: (() -> Unit)? = null,
 ) {
     Row(
@@ -292,7 +285,14 @@ private fun TopBar(
             LocationPin(color = SkyBlue)
         }
         Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
+        // 点城市名进搜索页，不再单独放放大镜按钮
+        Column(
+            Modifier
+                .weight(1f)
+                .clip(MaterialTheme.shapes.medium)
+                .clickable(onClick = onSearch)
+                .padding(vertical = 2.dp),
+        ) {
             Text(
                 text = cityLine,
                 style = MaterialTheme.typography.headlineMedium,
@@ -301,28 +301,30 @@ private fun TopBar(
             )
             Text(text = subtitle, style = MaterialTheme.typography.labelMedium, color = Muted)
         }
+        // 顶栏只留分享；刷新靠下拉，设置挪到页面底部
         if (onShare != null) {
             IconButton(onClick = onShare) {
                 Icon(Icons.Filled.Share, contentDescription = "分享天气卡片", tint = Navy.copy(alpha = 0.8f))
             }
         }
-        IconButton(onClick = onSearch) {
-            Icon(Icons.Filled.Search, contentDescription = "搜索城市", tint = Navy.copy(alpha = 0.8f))
-        }
-        // 页面设置统一收进「设置」页（主题、提醒、城市管理、关于与检查更新）
-        IconButton(onClick = onOpenSettings) {
-            Icon(Icons.Filled.Settings, contentDescription = "设置", tint = Navy.copy(alpha = 0.8f))
-        }
-        IconButton(onClick = onRefresh) {
-            if (locating || refreshing) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp,
-                    color = SkyBlue,
-                )
-            } else {
-                Icon(Icons.Filled.Refresh, contentDescription = "刷新", tint = Navy.copy(alpha = 0.8f))
+    }
+}
+
+@Composable
+private fun SettingsEntry(onOpenSettings: () -> Unit) {
+    SkyCard(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenSettings),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Settings, contentDescription = null, tint = Navy.copy(alpha = 0.8f))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("设置与关于", style = MaterialTheme.typography.titleMedium, color = Navy)
+                Text("主题、提醒、城市管理、检查更新", style = MaterialTheme.typography.bodySmall, color = Muted)
             }
+            Text("›", style = MaterialTheme.typography.titleLarge, color = Muted)
         }
     }
 }
