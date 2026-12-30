@@ -140,7 +140,7 @@ fun WeatherScreen(
             if (weather != null) {
                 HeroCard(weather = weather, isDay = weather.current.isDay, fromCache = page.fromCache, updatedAtMs = page.updatedAtMs)
                 Spacer(Modifier.height(14.dp))
-                DressAdviceCard(weather)
+                DressAdviceCard(weather, air)
                 Spacer(Modifier.height(14.dp))
             } else if (page.loading) {
                 HeroSkeleton()
@@ -230,13 +230,13 @@ private fun pageSubtitle(page: CityPage, state: WeatherUiState, isActive: Boolea
 }
 
 @Composable
-private fun DressAdviceCard(weather: WeatherData) {
+private fun DressAdviceCard(weather: WeatherData, air: AirData?) {
     SkyCard(Modifier.fillMaxWidth()) {
         Column {
             SectionHeader(title = "今天怎么穿", trailing = { CaptionText("穿衣建议") })
             Spacer(Modifier.height(8.dp))
             Text(
-                text = dressAdvice(weather.current, weather.daily.firstOrNull()),
+                text = dressAdvice(weather.current, weather.daily.firstOrNull(), air?.aqi),
                 style = MaterialTheme.typography.bodyLarge,
                 color = Navy,
             )

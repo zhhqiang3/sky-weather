@@ -6,7 +6,7 @@ import kotlin.math.roundToInt
  * 穿衣建议：用体感温度定主调，再叠加风、降水、昼夜温差一句提醒。
  * 纯函数、无 Android 依赖，方便单测；文案延续 v1.4「说人话」的风格。
  */
-fun dressAdvice(current: CurrentSnapshot, today: DailyPoint?): String {
+fun dressAdvice(current: CurrentSnapshot, today: DailyPoint?, aqi: Int? = null): String {
     val feel = current.apparentTemperature ?: current.temperature ?: return "温度数据不全，出门前看一眼窗外再决定穿什么吧。"
     val base = when {
         feel >= 32 -> "热得冒汗，短袖短裤就行，注意防晒补水。"
@@ -25,6 +25,10 @@ fun dressAdvice(current: CurrentSnapshot, today: DailyPoint?): String {
         SkyCondition.SNOW -> extras += "路可能滑，穿防滑的鞋"
         SkyCondition.FOG -> extras += "雾大，穿亮色衣服更显眼"
         else -> Unit
+    }
+    when {
+        aqi != null && aqi > 200 -> extras += "空气重度污染，戴口罩，少在户外久待"
+        aqi != null && aqi > 150 -> extras += "空气不太好，敏感的话戴口罩"
     }
     val wind = current.windSpeed
     if (wind != null && wind >= 30) extras += "风挺大，外套选防风的"

@@ -787,5 +787,7 @@ class WeatherMappingTest {
         assertTrue(dressAdvice(current(15.0, wind = 40.0), null).contains("防风"))
         val swing = DailyPoint(null, SkyCondition.CLEAR, 28.0, 15.0, null, null, null, null)
         assertTrue(dressAdvice(current(20.0), swing).contains("温差 13°"))
+        assertTrue(dressAdvice(current(-3.0), null, aqi = 237).contains("戴口罩"))
+        assertFalse(dressAdvice(current(-3.0), null, aqi = 80).contains("口罩"))
     }
 }

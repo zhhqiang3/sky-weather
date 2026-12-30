@@ -87,7 +87,7 @@ private fun drawShareCard(city: City, weather: WeatherData, air: AirData?): Bitm
         if (today != null) append(" · 最高 ${today.maxTemperature.temperatureText()} 最低 ${today.minTemperature.temperatureText()}")
     }
     air?.aqi?.let { lines += "空气质量 AQI $it" }
-    lines += dressAdvice(current, today)
+    lines += dressAdvice(current, today, air?.aqi)
     var y = 800f
     for (line in lines) {
         for (wrapped in wrap(line, soft, w - margin * 2)) {
