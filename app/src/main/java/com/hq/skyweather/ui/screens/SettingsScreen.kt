@@ -70,10 +70,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hq.skyweather.BuildConfig
+import com.hq.skyweather.data.ApkInstaller
 import com.hq.skyweather.data.ReleaseInfo
 import com.hq.skyweather.data.ThemeMode
 import com.hq.skyweather.data.UpdateCheckResult
 import com.hq.skyweather.data.UpdateChecker
+import com.hq.skyweather.data.UpdateDownloader
 import com.hq.skyweather.data.WeatherCache
 import com.hq.skyweather.ui.WeatherUiState
 import com.hq.skyweather.ui.WeatherViewModel
@@ -90,6 +92,7 @@ import com.hq.skyweather.ui.theme.SkyBlue
 import com.hq.skyweather.ui.theme.SkyBlueSoft
 import com.hq.skyweather.widget.WeatherNotifier
 import kotlinx.coroutines.launch
+import java.io.File
 
 private sealed interface UpdateUiState {
     data object Idle : UpdateUiState
@@ -97,6 +100,15 @@ private sealed interface UpdateUiState {
     data class Latest(val version: String) : UpdateUiState
     data class Available(val release: ReleaseInfo) : UpdateUiState
     data class Error(val message: String) : UpdateUiState
+}
+
+private sealed interface DownloadUiState {
+    data object Idle : DownloadUiState
+
+    /** progress 取 0..1；-1 表示服务端没给总大小 */
+    data class Downloading(val progress: Float) : DownloadUiState
+    data class Ready(val file: File) : DownloadUiState
+    data class Failed(val message: String) : DownloadUiState
 }
 
 /**
@@ -122,16 +134,25 @@ fun SettingsScreen(
     var showSources by remember { mutableStateOf(false) }
     var showRefreshDialog by remember { mutableStateOf(false) }
     var updateState by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
+    var downloadState by remember { mutableStateOf<DownloadUiState>(DownloadUiState.Idle) }
+    // 已下载完成、等用户在系统设置里打开「安装未知来源应用」后回来继续安装
+    var pendingInstallPath by remember { mutableStateOf<String?>(null) }
 
     val notificationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { notificationGranted = WeatherNotifier.hasPermission(context) }
 
-    // 从系统通知设置页返回时刷新「已开启 / 未开启」状态
+    // 从系统通知 / 安装权限设置页返回时刷新状态；安装权限拿到后继续调起安装器
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 notificationGranted = WeatherNotifier.hasPermission(context)
+                val pending = pendingInstallPath
+                if (pending != null && ApkInstaller.canInstall(context)) {
+                    pendingInstallPath = null
+                    val file = File(pending)
+                    if (file.isFile) ApkInstaller.install(context, file)
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -148,8 +169,48 @@ fun SettingsScreen(
             openAppNotificationSettings(context)
         }
     }
+    val installOrRequestPermission: (File) -> Unit = { file ->
+        if (ApkInstaller.canInstall(context)) {
+            if (!ApkInstaller.install(context, file)) {
+                downloadState = DownloadUiState.Failed("无法调起系统安装器")
+            }
+        } else {
+            pendingInstallPath = file.absolutePath
+            if (!ApkInstaller.openInstallPermissionSettings(context)) {
+                pendingInstallPath = null
+                downloadState = DownloadUiState.Failed("请在系统设置中允许安装未知来源应用后重试")
+            }
+        }
+    }
+    val downloadAndInstall: (ReleaseInfo) -> Unit = { release ->
+        if (downloadState !is DownloadUiState.Downloading) {
+            downloadState = DownloadUiState.Downloading(0f)
+            scope.launch {
+                // 已下载过且校验通过的安装包会在 IO 线程直接复用，不重复下载
+                val result = UpdateDownloader.download(context, release) { progress ->
+                    scope.launch {
+                        if (downloadState is DownloadUiState.Downloading) {
+                            downloadState = DownloadUiState.Downloading(progress)
+                        }
+                    }
+                }
+                when (result) {
+                    is UpdateDownloader.Result.Success -> {
+                        downloadState = DownloadUiState.Ready(result.file)
+                        installOrRequestPermission(result.file)
+                    }
+                    is UpdateDownloader.Result.Failed -> {
+                        downloadState = DownloadUiState.Failed(result.message)
+                    }
+                }
+            }
+        }
+    }
     val checkUpdate: () -> Unit = {
-        if (updateState !is UpdateUiState.Checking) {
+        val busy = updateState is UpdateUiState.Checking || downloadState is DownloadUiState.Downloading
+        if (!busy) {
+            downloadState = DownloadUiState.Idle
+            pendingInstallPath = null
             updateState = UpdateUiState.Checking
             scope.launch {
                 updateState = when (val result = UpdateChecker.check(BuildConfig.VERSION_NAME)) {
@@ -358,7 +419,8 @@ fun SettingsScreen(
                     Spacer(Modifier.width(10.dp))
                     PillButton(
                         text = if (updateState is UpdateUiState.Checking) "检查中…" else "检查更新",
-                        enabled = updateState !is UpdateUiState.Checking,
+                        enabled = updateState !is UpdateUiState.Checking &&
+                            downloadState !is DownloadUiState.Downloading,
                         onClick = checkUpdate,
                     )
                 }
@@ -368,7 +430,11 @@ fun SettingsScreen(
                     Spacer(Modifier.height(12.dp))
                     UpdateAvailablePanel(
                         release = available.release,
-                        onDownload = { openUri(available.release.apkUrl ?: available.release.pageUrl) },
+                        downloadState = downloadState,
+                        onDownload = { downloadAndInstall(available.release) },
+                        onInstall = {
+                            (downloadState as? DownloadUiState.Ready)?.file?.let(installOrRequestPermission)
+                        },
                         onOpenRelease = { openUri(available.release.pageUrl) },
                     )
                 }
@@ -719,7 +785,9 @@ private fun UpdateStatusLine(
 @Composable
 private fun UpdateAvailablePanel(
     release: ReleaseInfo,
+    downloadState: DownloadUiState,
     onDownload: () -> Unit,
+    onInstall: () -> Unit,
     onOpenRelease: () -> Unit,
 ) {
     Surface(
@@ -754,18 +822,82 @@ private fun UpdateAvailablePanel(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+
+            when (downloadState) {
+                is DownloadUiState.Downloading -> {
+                    Spacer(Modifier.height(12.dp))
+                    if (downloadState.progress >= 0f) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(100.dp))
+                                .background(ChipBackground),
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth(downloadState.progress.coerceIn(0f, 1f))
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(100.dp))
+                                    .background(SkyBlue),
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "正在应用内下载 ${(downloadState.progress * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Muted,
+                        )
+                    } else {
+                        Text(
+                            text = "正在应用内下载…",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Muted,
+                        )
+                    }
+                }
+                is DownloadUiState.Ready -> {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "安装包已下载完成，点击「安装更新」调起系统安装",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = AqiGood,
+                    )
+                }
+                is DownloadUiState.Failed -> {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = downloadState.message,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFFE0563F),
+                    )
+                }
+                DownloadUiState.Idle -> Unit
+            }
+
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val primaryText = when (downloadState) {
+                    is DownloadUiState.Downloading -> "下载中…"
+                    is DownloadUiState.Ready -> "安装更新"
+                    is DownloadUiState.Failed -> "重新下载"
+                    DownloadUiState.Idle -> if (release.apkUrl != null) "下载并安装" else "打开发布页"
+                }
                 PillButton(
-                    text = if (release.apkUrl != null) "下载新版本 APK" else "打开发布页",
-                    onClick = onDownload,
+                    text = primaryText,
+                    enabled = downloadState !is DownloadUiState.Downloading,
+                    onClick = when {
+                        release.apkUrl == null -> onOpenRelease
+                        downloadState is DownloadUiState.Ready -> onInstall
+                        else -> onDownload
+                    },
                     modifier = Modifier.weight(1f),
                 )
                 TonalPillButton(text = "发布页", onClick = onOpenRelease)
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "下载在浏览器中完成，安装前可核对页面上的 SHA-256",
+                text = "应用内下载，完成后自动调起系统安装；安装前校验 SHA-256，首次需允许「安装未知来源应用」",
                 style = MaterialTheme.typography.labelMedium,
                 color = Muted,
             )

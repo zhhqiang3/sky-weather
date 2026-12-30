@@ -666,30 +666,66 @@ class WeatherMappingTest {
     }
 
     @Test
-    fun updateCheckerParsesLatestReleasePayload() {
-        val payload = """
-        {
-          "tag_name": "v1.2.5",
-          "name": "晴空天气 v1.2.5",
-          "body": "## 晴空天气 v1.2.5\n\n- 新增设置与关于页\n- 打开 App 推送近 12 小时天气变化\n\n**安装方式**：下载附件中的 APK 直接安装\n\n**SHA-256**：abc123",
-          "published_at": "2026-12-26T01:00:00Z",
-          "html_url": "https://github.com/zhhqiang3/sky-weather/releases/tag/v1.2.5",
-          "assets": [
-            {"name": "SkyWeather-v1.2.5.apk", "size": 3145728, "browser_download_url": "https://github.com/zhhqiang3/sky-weather/releases/download/v1.2.5/SkyWeather-v1.2.5.apk"},
-            {"name": "checksums.txt", "size": 64, "browser_download_url": "https://example.com/checksums.txt"}
-          ]
-        }
+    fun updateCheckerParsesAtomReleaseAndAssetsWithoutApi() {
+        val atom = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom" xml:lang="en-US">
+          <title>Release notes from sky-weather</title>
+          <entry>
+            <id>tag:github.com,2008:Repository/1/v1.3.0-rc1</id>
+            <updated>2026-12-27T01:00:00Z</updated>
+            <link rel="alternate" type="text/html" href="https://github.com/zhhqiang3/sky-weather/releases/tag/v1.3.0-rc1"/>
+            <title>晴空天气 v1.3.0-rc1</title>
+            <content type="html">&lt;p&gt;预发布&lt;/p&gt;</content>
+          </entry>
+          <entry>
+            <id>tag:github.com,2008:Repository/2/v1.2.5</id>
+            <updated>2026-12-26T01:00:00Z</updated>
+            <link rel="alternate" type="text/html" href="https://github.com/zhhqiang3/sky-weather/releases/tag/v1.2.5"/>
+            <title>晴空天气 v1.2.5</title>
+            <content type="html">&lt;h2&gt;晴空天气 v1.2.5&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;新增设置与关于页&lt;/li&gt;
+&lt;li&gt;打开 App 推送近 12 小时天气变化&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;&lt;strong&gt;安装方式&lt;/strong&gt;：下载附件中的 APK 直接安装&lt;br&gt;
+该 APK 使用调试签名&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;SHA-256&lt;/strong&gt;：aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&lt;/p&gt;</content>
+          </entry>
+        </feed>
         """.trimIndent()
-        val release = UpdateChecker.parseRelease(payload)
-        assertNotNull(release)
-        assertEquals("1.2.5", release!!.version)
-        assertEquals("v1.2.5", release.tagName)
-        assertEquals("3.0 MB", release.apkSizeText)
-        assertEquals("2026-12-26", release.publishedDateText)
-        assertTrue(release.apkUrl!!.endsWith("SkyWeather-v1.2.5.apk"))
-        val lines = UpdateChecker.summaryLines(release.notes)
-        assertEquals(listOf("新增设置与关于页", "打开 App 推送近 12 小时天气变化"), lines)
-        assertNull(UpdateChecker.parseRelease("not json"))
+        val base = UpdateChecker.parseAtomRelease(atom)
+        assertNotNull(base)
+        assertEquals("1.2.5", base!!.version)
+        assertEquals("v1.2.5", base.tagName)
+        assertEquals("晴空天气 v1.2.5", base.title)
+        assertEquals("2026-12-26", base.publishedDateText)
+        assertEquals("https://github.com/zhhqiang3/sky-weather/releases/tag/v1.2.5", base.pageUrl)
+        assertEquals(
+            listOf("新增设置与关于页", "打开 App 推送近 12 小时天气变化"),
+            UpdateChecker.summaryLines(base.notes),
+        )
+        assertNull(UpdateChecker.parseAtomRelease("not atom"))
+
+        val assetsHtml = """
+        <li data-view-component="true" class="Box-row d-flex">
+          <a href="/zhhqiang3/sky-weather/releases/download/v1.2.5/SkyWeather-v1.2.5.apk"><span>SkyWeather-v1.2.5.apk</span></a>
+          <span>sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb</span>
+          <span>3.00 MB</span>
+        </li>
+        """.trimIndent()
+        val withAssets = UpdateChecker.parseExpandedAssets(assetsHtml, base)
+        assertEquals(
+            "https://github.com/zhhqiang3/sky-weather/releases/download/v1.2.5/SkyWeather-v1.2.5.apk",
+            withAssets.apkUrl,
+        )
+        assertEquals("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", withAssets.apkSha256)
+        assertEquals("3.0 MB", withAssets.apkSizeText)
+
+        // 附件页请求失败时按固定命名补 APK 地址，SHA-256 从更新说明里兜底提取
+        val fallback = UpdateChecker.resolveRelease(base, null)
+        assertTrue(fallback.apkUrl!!.endsWith("/releases/download/v1.2.5/SkyWeather-v1.2.5.apk"))
+        assertEquals("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", fallback.apkSha256)
     }
 
     @Test
