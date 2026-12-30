@@ -71,10 +71,10 @@ android {
         targetSdk {
             version = release(37)
         }
-        // 版本号由 CI 从 tag 注入（-PversionName=1.6.0 -PversionCode=10600），
+        // 版本号由 CI 从 tag 注入（-PversionName=1.6.1 -PversionCode=10601），
         // 默认值跟随最近一次发布的 tag，保证本地直接构建也拿到递增的版本号
-        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 10600
-        versionName = (project.findProperty("versionName") as String?) ?: "1.6.0"
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 10601
+        versionName = (project.findProperty("versionName") as String?) ?: "1.6.1"
 
         // 和风天气凭据：只来自 local.properties，仓库里不出现任何明文
         buildConfigField("String", "QWEATHER_API_HOST", buildConfigString(qweatherProp("qweather.apiHost")))
