@@ -38,7 +38,7 @@ import com.hq.skyweather.data.WeatherKind
 import com.hq.skyweather.location.LocationResolver
 import com.hq.skyweather.ui.components.WeatherIcon
 import com.hq.skyweather.ui.screens.AirQualityScreen
-import com.hq.skyweather.ui.screens.RegionPickerScreen
+import com.hq.skyweather.ui.screens.CityManagerScreen
 import com.hq.skyweather.ui.screens.SettingsScreen
 import com.hq.skyweather.ui.screens.WeatherScreen
 import com.hq.skyweather.ui.theme.CardWhite
@@ -109,7 +109,7 @@ fun SkyWeatherApp(
     }
 
     if (showSearch) {
-        RegionPickerScreen(
+        CityManagerScreen(
             state = state,
             viewModel = viewModel,
             onDone = { showSearch = false },

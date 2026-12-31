@@ -285,7 +285,7 @@ private fun TopBar(
             LocationPin(color = SkyBlue)
         }
         Spacer(Modifier.width(10.dp))
-        // 点城市名进搜索页，不再单独放放大镜按钮
+        // 点城市名进入管理城市：切换城市、长按拖动排序、左滑删除、添加城市
         Column(
             Modifier
                 .weight(1f)

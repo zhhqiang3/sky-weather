@@ -20,6 +20,7 @@ import com.hq.skyweather.data.WeatherCache
 import com.hq.skyweather.data.WeatherData
 import com.hq.skyweather.data.WeatherObservation
 import com.hq.skyweather.data.WeatherRepository
+import com.hq.skyweather.data.moved
 import com.hq.skyweather.location.LocationResolver
 import com.hq.skyweather.location.RegionNames
 import com.hq.skyweather.widget.WeatherNotifier
@@ -37,6 +38,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
+
+/** 删除城市后用于「撤销」的完整快照：页面状态、原位置与原始缓存响应都不丢 */
+data class RemovedCity(
+    val page: CityPage,
+    val index: Int,
+    val activeIndexBefore: Int,
+    val forecast: ForecastPayload?,
+    val air: AirPayload?,
+)
 
 /**
  * 多城市天气状态机。
@@ -454,16 +464,25 @@ class WeatherViewModel(
         persist()
     }
 
-    fun removeCity(city: City) {
+    /**
+     * 删除城市并返回撤销快照。只剩一个城市时拒绝删除并返回 null。
+     * 当前页被删时选中相邻城市；城市顺序、当前页都会持久化。
+     */
+    fun removeCity(city: City): RemovedCity? {
         val current = _state.value
-        if (current.pages.size <= 1) return
+        if (current.pages.size <= 1) return null
         val index = current.pages.indexOfFirst { CityIdentity.sameCity(it.city, city) }
-        if (index < 0) return
+        if (index < 0) return null
 
         val key = cityKey(city)
+        val removed = RemovedCity(
+            page = current.pages[index],
+            index = index,
+            activeIndexBefore = current.activeIndex,
+            forecast = rawForecast.remove(key),
+            air = rawAir.remove(key),
+        )
         loadJobs.remove(key)?.cancel()
-        rawForecast.remove(key)
-        rawAir.remove(key)
 
         val pages = current.pages.filterIndexed { i, _ -> i != index }
         val activeIndex = when {
@@ -474,6 +493,44 @@ class WeatherViewModel(
         _state.update { it.copy(pages = pages, activeIndex = activeIndex) }
         persist()
         syncWidget()
+        return removed
+    }
+
+    /** 撤销删除：把城市放回原来的位置，连同缓存响应与当前页一起恢复 */
+    fun restoreRemovedCity(removed: RemovedCity) {
+        val current = _state.value
+        val key = cityKey(removed.page.city)
+        if (current.pages.any { cityKey(it.city) == key }) return
+        val pages = current.pages.toMutableList()
+        val index = removed.index.coerceIn(0, pages.size)
+        pages.add(index, removed.page)
+        removed.forecast?.let { rawForecast[key] = it }
+        removed.air?.let { rawAir[key] = it }
+
+        val activeIndex = removed.activeIndexBefore.coerceIn(0, pages.lastIndex)
+        _state.update { it.copy(pages = pages, activeIndex = activeIndex) }
+        persist()
+        syncWidget()
+        if (removed.page.weather == null) {
+            load(removed.page.city, showLoading = true)
+        }
+    }
+
+    /**
+     * 调整城市顺序（长按拖动排序）。当前选中的城市不随位置改变，索引跟着城市走。
+     * @return 顺序确实发生变化时返回 true
+     */
+    fun moveCity(fromIndex: Int, toIndex: Int): Boolean {
+        val current = _state.value
+        if (fromIndex !in current.pages.indices || toIndex !in current.pages.indices) return false
+        if (fromIndex == toIndex) return false
+        val activeKey = cityKey(current.active.city)
+        val pages = current.pages.moved(fromIndex, toIndex)
+        val activeIndex = pages.indexOfFirst { cityKey(it.city) == activeKey }.coerceAtLeast(0)
+        _state.update { it.copy(pages = pages, activeIndex = activeIndex) }
+        persist()
+        syncWidget()
+        return true
     }
 
     fun locateAgain(context: Context) {

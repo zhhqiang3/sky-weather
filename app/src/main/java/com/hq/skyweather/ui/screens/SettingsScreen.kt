@@ -366,7 +366,7 @@ fun SettingsScreen(
         SkyCard(Modifier.fillMaxWidth()) {
             SettingRow(
                 title = "我的城市",
-                subtitle = "定位城市与手动添加的城市",
+                subtitle = "长按卡片排序、左滑删除或添加城市",
                 trailingText = "${state.pages.size} 个城市",
                 trailingColor = SkyBlue,
                 onClick = onManageCities,
